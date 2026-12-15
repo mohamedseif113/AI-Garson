@@ -36,7 +36,6 @@ function asAction(action: unknown): WaiterAction | null {
 export function Kiosk({ initialTable }: { initialTable: number }) {
   const [lang, setLang] = useState<Lang>("tr");
   const [table, setTable] = useState(initialTable);
-  const [started, setStarted] = useState(false);
   const [lines, setLines] = useState<CartLine[]>([]);
   const [turns, setTurns] = useState<ChatTurn[]>([]);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -53,8 +52,25 @@ export function Kiosk({ initialTable }: { initialTable: number }) {
   const linesRef = useRef(lines);
   const langRef = useRef(lang);
   const turnsRef = useRef(turns);
+  const offerRef = useRef<string[]>([]);
+  const bridgeRef = useRef<{
+    apply: (actions: WaiterAction[]) => void;
+    setQty: (itemId: string, quantity: number, sizeId?: string, extraIds?: string[], note?: string) => string;
+    addItem: (itemId: string, quantity: number, sizeId?: string, extraIds?: string[], note?: string) => string;
+    submit: (note?: string) => Promise<string>;
+    highlight: (ids: string[]) => void;
+    note: (text: string, role: "guest" | "garson") => void;
+  }>({
+    apply: () => undefined,
+    setQty: () => "No change.",
+    addItem: () => "No change.",
+    submit: async () => "No order.",
+    highlight: () => undefined,
+    note: () => undefined,
+  });
   const handlerRef = useRef<(text: string) => void>(() => undefined);
   const busyRef = useRef(false);
+  const [spot, setSpot] = useState(0);
   const ui = copy[lang];
 
   useEffect(() => {
@@ -67,7 +83,55 @@ export function Kiosk({ initialTable }: { initialTable: number }) {
     turnsRef.current = turns;
   }, [turns]);
 
-  const voice = useVoice(lang, (text) => handlerRef.current(text));
+  const voice = useVoice(lang, (text) => handlerRef.current(text), {
+    cart: () => {
+      if (!linesRef.current.length) return "Cart is empty.";
+      const sum = linesRef.current.reduce((acc, l) => acc + l.unitPrice * l.quantity, 0);
+      const list = linesRef.current
+        .map((l) => `${l.quantity}x ${l.name.en} (${l.itemId}${l.sizeId ? `, size=${l.sizeId}` : ""}) @ ${l.unitPrice} TRY`)
+        .join("; ");
+      return `${list}. Total: ${sum} TRY.`;
+    },
+    onAction: (action) => {
+      if (action.op === "clear") {
+        bridgeRef.current.apply([{ type: "clearCart" }]);
+        return "Order cleared.";
+      }
+      if (action.op === "add" && action.itemId && getItem(action.itemId)) {
+        return bridgeRef.current.addItem(
+          action.itemId,
+          Math.min(12, Math.max(1, action.quantity || 1)),
+          action.sizeId,
+          action.extraIds,
+          action.note,
+        );
+      }
+      if (action.op === "set_qty" && action.itemId && getItem(action.itemId)) {
+        return bridgeRef.current.setQty(
+          action.itemId,
+          Math.max(0, Math.min(12, action.quantity ?? 1)),
+          action.sizeId,
+          action.extraIds,
+          action.note,
+        );
+      }
+      if (action.op === "remove" && action.itemId) {
+        bridgeRef.current.apply([{ type: "remove", itemId: action.itemId }]);
+        return `Removed ${action.itemId}.`;
+      }
+      return "No change.";
+    },
+    onSubmitOrder: (note) => bridgeRef.current.submit(note),
+    onHighlight: (ids) => bridgeRef.current.highlight(ids),
+    onHeard: (text) => bridgeRef.current.note(text, "guest"),
+    onSaid: (text) => bridgeRef.current.note(text, "garson"),
+  });
+
+  useEffect(() => {
+    if (voice.phase === "listening" || voice.phase === "thinking" || voice.phase === "speaking") return;
+    const timer = window.setInterval(() => setSpot((current) => (current + 1) % FEATURED.length), 9000);
+    return () => window.clearInterval(timer);
+  }, [voice.phase]);
 
   const pushLine = (itemId: string, quantity: number, sizeId?: string, extraIds: string[] = [], note = "") => {
     const item = getItem(itemId);
@@ -118,13 +182,40 @@ export function Kiosk({ initialTable }: { initialTable: number }) {
     }
   };
 
+  bridgeRef.current.apply = apply;
+  bridgeRef.current.addItem = (itemId, quantity, sizeId, extraIds, note) => {
+    const item = getItem(itemId);
+    if (!item) return "Item not found.";
+    pushLine(itemId, quantity, sizeId, extraIds ?? [], note ?? "");
+    return `Added ${quantity}x ${item.name.en}.`;
+  };
+  bridgeRef.current.setQty = (itemId, quantity) => {
+    const item = getItem(itemId);
+    if (!item) return "Item not found.";
+    if (quantity <= 0) {
+      setLines((current) => current.filter((l) => l.itemId !== itemId));
+      return `Removed ${item.name.en}.`;
+    }
+    const exists = linesRef.current.some((l) => l.itemId === itemId);
+    if (!exists) {
+      pushLine(itemId, quantity);
+      return `Added ${quantity}x ${item.name.en}.`;
+    }
+    setLines((current) => current.map((l) => (l.itemId === itemId ? { ...l, quantity } : l)));
+    return `Updated ${item.name.en} quantity to ${quantity}.`;
+  };
+  bridgeRef.current.highlight = setHighlight;
+  bridgeRef.current.note = (text, role) => {
+    setTurns((current) => [...current, { id: `${Date.now()}-${role}`, role, text }]);
+  };
+
   handlerRef.current = (text: string) => {
     void (async () => {
       if (busyRef.current) return;
       busyRef.current = true;
       voice.setPhase("thinking");
       const currentLang = langRef.current;
-      const local = interpret(text, { lang: currentLang, lines: linesRef.current });
+      const local = interpret(text, { lang: currentLang, lines: linesRef.current, offerIds: offerRef.current });
       let reply = local.reply;
       let actions = local.actions;
       try {
@@ -151,6 +242,7 @@ export function Kiosk({ initialTable }: { initialTable: number }) {
         reply = local.reply;
       }
       apply(actions);
+      offerRef.current = local.offerIds ?? [];
       setHighlight(local.highlightIds);
       setTurns((current) => [
         ...current,
@@ -162,6 +254,7 @@ export function Kiosk({ initialTable }: { initialTable: number }) {
     })();
   };
 
+  const spotItem = FEATURED[spot % FEATURED.length];
   const total = lines.reduce((sum, line) => sum + line.unitPrice * line.quantity, 0);
   const caption = voice.interim
     ? voice.interim
@@ -171,20 +264,44 @@ export function Kiosk({ initialTable }: { initialTable: number }) {
         ? ui.thinking
         : voice.phase === "speaking"
           ? turns.at(-1)?.text ?? ui.speaking
-          : started
-            ? ""
-            : ui.welcome;
+          : `${spotItem.name[lang]}. ${spotItem.description[lang]}`;
+
+  const submitOrder = async (noteOverride?: string) => {
+    const currentLines = linesRef.current;
+    if (!currentLines.length) return "Cart is empty. Cannot submit an empty order.";
+    const orderTotal = currentLines.reduce((sum, line) => sum + line.unitPrice * line.quantity, 0);
+    const order: Order = {
+      id: `A${Date.now().toString(36).toUpperCase()}`,
+      table,
+      createdAt: new Date().toISOString(),
+      status: "pending",
+      lines: currentLines,
+      total: orderTotal,
+      note: noteOverride?.trim() || orderNote,
+      lang,
+    };
+    await syncOrder(order);
+    setLines([]);
+    setOrderNote("");
+    setReview(false);
+    setOrderOpen(false);
+    setSent(order);
+    return JSON.stringify({ orderId: order.id, status: order.status, table: order.table, total: order.total });
+  };
+
+  bridgeRef.current.submit = submitOrder;
 
   const confirm = async () => {
     if (!lines.length || busyRef.current) return;
     busyRef.current = true;
+    const orderTotal = total;
     const order: Order = {
       id: `A${Date.now().toString(36).toUpperCase()}`,
       table,
       createdAt: new Date().toISOString(),
       status: "pending",
       lines,
-      total,
+      total: orderTotal,
       note: orderNote,
       lang,
     };
@@ -206,7 +323,7 @@ export function Kiosk({ initialTable }: { initialTable: number }) {
   return (
     <main className="flex h-dvh flex-col overflow-hidden bg-[#05070d] text-[#f3f6fb]">
       <section className="relative h-1/2 min-h-0">
-        <AvatarStage state={started ? voice.phase : "idle"} caption={caption} />
+        <AvatarStage state={voice.phase} caption={caption} />
         <div className="pointer-events-none absolute inset-x-24 top-3 z-10 text-center drop-shadow-[0_3px_18px_rgba(0,0,0,0.7)]">
           <p className="text-[10px] tracking-[0.28em] text-[#d4af7a]">CAFE & BRUNCH</p>
           <h1 className="font-display text-[clamp(22px,2.6vw,34px)] font-bold tracking-wide">{ui.brand}</h1>
@@ -248,7 +365,7 @@ export function Kiosk({ initialTable }: { initialTable: number }) {
               {ui.menu}
             </button>
             <p className="mt-1 truncate text-[11px] text-[#f3f6fb]/55">
-              {ui.hours} · {ui.phone} · @konumagelcafe
+              {ui.standby} · {ui.hours}
             </p>
           </div>
           <button
@@ -262,34 +379,78 @@ export function Kiosk({ initialTable }: { initialTable: number }) {
             {lines.length ? `${ui.order} · ${lines.reduce((sum, line) => sum + line.quantity, 0)} · ${money(total)}` : ui.emptyOrder}
           </button>
         </div>
-        <ProductRail items={FEATURED} lang={lang} highlight={highlight} onOpen={setActiveId} />
+        <ProductRail items={FEATURED} lang={lang} highlight={highlight.length ? highlight : [spotItem.id]} onOpen={setActiveId} />
         <div className="pointer-events-none absolute bottom-5 left-1/2 flex -translate-x-1/2 items-end gap-1">
           {Array.from({ length: 12 }).map((_, index) => (
             <span
               key={index}
-              className={`wave-bar ${started && (voice.phase === "listening" || voice.phase === "speaking") ? "on" : ""}`}
+              className={`wave-bar ${voice.phase === "listening" || voice.phase === "speaking" ? "on" : ""}`}
               style={{ animationDelay: `${index * 0.07}s` }}
             />
           ))}
         </div>
       </section>
 
-      <button
-        type="button"
-        title={ui.mic}
-        onClick={() => (started ? voice.toggleListen() : undefined)}
-        className={`fixed bottom-5 left-5 z-30 flex h-[68px] w-[68px] items-center justify-center rounded-full border border-[#d4af7a]/40 bg-[rgba(8,10,14,0.72)] text-[#f8f1e5] shadow-[0_8px_22px_rgba(0,0,0,0.45)] backdrop-blur-md ${voice.phase === "listening" ? "bg-[#1d4ed8]" : ""}`}
-      >
-        {voice.phase === "listening" && <span className="mic-pulse absolute inset-0 rounded-full border border-[#d4af7a]" />}
-        <MicIcon muted={voice.phase !== "listening" && voice.phase !== "speaking"} />
-      </button>
-      <button
-        type="button"
-        onClick={() => setComposer((open) => !open)}
-        className="fixed bottom-5 left-[96px] z-30 flex h-12 items-center rounded-full border border-white/15 bg-black/50 px-4 text-sm backdrop-blur"
-      >
-        {ui.type}
-      </button>
+      <div className="fixed bottom-5 left-5 z-30 flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          onClick={() => setComposer((open) => !open)}
+          className="flex h-12 items-center rounded-full border border-white/15 bg-black/50 px-4 text-sm backdrop-blur"
+        >
+          {ui.type}
+        </button>
+        {!voice.needsTap && (
+          <>
+            <span className="flex h-12 items-center gap-2 rounded-full border border-white/15 bg-black/50 px-3.5 text-xs backdrop-blur">
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  voice.phase === "speaking"
+                    ? "bg-[#d4af7a]"
+                    : voice.phase === "listening"
+                      ? "bg-emerald-400"
+                      : voice.phase === "thinking"
+                        ? "bg-amber-300"
+                        : "bg-white/40"
+                }`}
+              />
+              <span>
+                {voice.phase === "listening"
+                  ? ui.listening
+                  : voice.phase === "speaking"
+                    ? ui.speaking
+                    : voice.phase === "thinking"
+                      ? ui.thinking
+                      : ui.standby}
+              </span>
+            </span>
+            <button
+              type="button"
+              onClick={voice.toggleMicMute}
+              className={`flex h-12 items-center rounded-full border px-3.5 text-xs backdrop-blur ${
+                voice.micMuted ? "border-red-400/50 bg-red-950/60 text-red-200" : "border-white/15 bg-black/50"
+              }`}
+            >
+              {voice.micMuted ? (lang === "tr" ? "Mikrofon Kapalı" : "Mic Muted") : ui.mic}
+            </button>
+            <button
+              type="button"
+              onClick={voice.toggleSpeakerMute}
+              className={`flex h-12 items-center rounded-full border px-3.5 text-xs backdrop-blur ${
+                voice.speakerMuted ? "border-red-400/50 bg-red-950/60 text-red-200" : "border-white/15 bg-black/50"
+              }`}
+            >
+              {voice.speakerMuted ? (lang === "tr" ? "Ses Kapalı" : "Muted") : lang === "tr" ? "Ses" : "Speaker"}
+            </button>
+            <button
+              type="button"
+              onClick={voice.endConversation}
+              className="flex h-12 items-center rounded-full border border-red-400/40 bg-black/55 px-3.5 text-xs text-red-200 backdrop-blur"
+            >
+              {lang === "tr" ? "Bitir" : "End"}
+            </button>
+          </>
+        )}
+      </div>
       <Link href="/kitchen" className="fixed bottom-6 right-4 z-30 text-xs tracking-[0.18em] text-[#f3f6fb]/45 uppercase">
         {ui.kitchen}
       </Link>
@@ -303,7 +464,6 @@ export function Kiosk({ initialTable }: { initialTable: number }) {
             if (!text) return;
             setDraft("");
             setComposer(false);
-            if (!started) setStarted(true);
             handlerRef.current(text);
           }}
         >
@@ -319,20 +479,15 @@ export function Kiosk({ initialTable }: { initialTable: number }) {
         </form>
       )}
 
-      {!started && (
-        <div className="fixed inset-0 z-40 flex flex-col items-center justify-center gap-4 bg-[radial-gradient(1100px_700px_at_50%_30%,rgba(20,48,79,0.42),rgba(3,6,14,0.62))] px-6 text-center">
-          <button
-            type="button"
-            className="start-btn min-h-16 rounded-full bg-[#36454f] px-11 py-5 text-[22px] font-bold text-black"
-            onClick={() => {
-              setStarted(true);
-              void voice.speak(copy[lang].welcome);
-            }}
-          >
-            {ui.start}
-          </button>
-          <p className="max-w-xs text-sm text-[#c7cfe0]">{ui.startHint}</p>
-        </div>
+      {voice.needsTap && (
+        <button
+          type="button"
+          className="fixed inset-0 z-40 flex flex-col items-center justify-center gap-4 bg-[radial-gradient(1100px_700px_at_50%_30%,rgba(20,48,79,0.42),rgba(3,6,14,0.62))] px-6 text-center"
+          onClick={() => void voice.arm()}
+        >
+          <span className="start-btn min-h-16 rounded-full bg-[#36454f] px-11 py-5 text-[22px] font-bold text-black">{ui.start}</span>
+          <span className="max-w-xs text-sm text-[#c7cfe0]">{ui.startHint}</span>
+        </button>
       )}
 
       {tablesOpen && (
@@ -416,16 +571,5 @@ export function Kiosk({ initialTable }: { initialTable: number }) {
         }}
       />
     </main>
-  );
-}
-
-function MicIcon({ muted }: { muted: boolean }) {
-  return (
-    <svg width="28" height="28" viewBox="0 0 24 24" fill="none" aria-hidden>
-      <rect x="9" y="3" width="6" height="11" rx="3" stroke="currentColor" strokeWidth="1.7" />
-      <path d="M6 11a6 6 0 0 0 12 0" stroke="currentColor" strokeWidth="1.7" />
-      <path d="M12 17v4M8 21h8" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
-      {muted && <path d="M5 5l14 14" stroke="#f8f1e5" strokeWidth="1.7" strokeLinecap="round" />}
-    </svg>
   );
 }

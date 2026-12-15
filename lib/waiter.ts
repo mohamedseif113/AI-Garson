@@ -1,6 +1,6 @@
 import { money } from "./format";
 import { categoryLabel } from "./i18n";
-import { MENU } from "./menu";
+import { getItem, MENU } from "./menu";
 import type { CartLine, Category, Lang, MenuItem } from "./types";
 
 export type WaiterAction =
@@ -16,6 +16,7 @@ export type WaiterResult = {
   reply: string;
   actions: WaiterAction[];
   highlightIds: string[];
+  offerIds?: string[];
 };
 
 const QUANTITY: Record<string, number> = {
@@ -116,22 +117,106 @@ function cartReply(lines: CartLine[], lang: Lang) {
   return say(lang, `Şu an ${parts.join(", ")}. Toplam ${money(total)}.`, `Right now, ${parts.join(", ")}. The total is ${money(total)}.`);
 }
 
-function addedReply(picks: { item: MenuItem; quantity: number }[], lang: Lang) {
-  const parts = picks.map((pick) => `${pick.quantity} ${pick.item.name[lang]}`);
-  return say(
-    lang,
-    `Ekledim: ${parts.join(", ")}. Başka bir şey ister misiniz?`,
-    `I added ${parts.join(", ")}. Would you like anything else?`,
-  );
+const WITH: Record<string, string> = {
+  "daily-soup": "tea",
+  "butter-rice": "chicken-rice",
+  "chicken-rice": "tea",
+  "konuma-burger": "tea",
+  gozleme: "tea",
+  "chicken-pasta": "tea",
+  coffee: "gozleme",
+  tea: "gozleme",
+};
+
+function housePicks(lines: CartLine[]) {
+  const hour = new Date().getHours();
+  const pool =
+    hour < 12
+      ? ["daily-soup", "gozleme", "coffee"]
+      : hour < 17
+        ? ["chicken-rice", "konuma-burger", "tea"]
+        : hour < 22
+          ? ["chicken-pasta", "konuma-burger", "daily-soup"]
+          : ["konuma-burger", "coffee", "tea"];
+  const inCart = new Set(lines.map((line) => line.itemId));
+  const fresh = pool.filter((id) => !inCart.has(id));
+  return (fresh.length ? fresh : pool).slice(0, 2);
 }
 
-export function interpret(raw: string, ctx: { lang: Lang; lines: CartLine[] }): WaiterResult {
+function pitch(lang: Lang, lines: CartLine[]) {
+  const ids = housePicks(lines);
+  const items = ids.map((id) => getItem(id)).filter((item) => item != null);
+  if (!items.length) return { ids: [] as string[], text: say(lang, "Ne hazırlayayım?", "What shall I prepare?") };
+  if (items.length === 1) {
+    const item = items[0];
+    return {
+      ids,
+      text: say(
+        lang,
+        `${item.name.tr} önereyim. ${item.description.tr} Fiyatı ${money(item.price)}. Alayım mı?`,
+        `I would suggest the ${item.name.en}. ${item.description.en} It is ${money(item.price)}. Shall I add it?`,
+      ),
+    };
+  }
+  const [first, second] = items;
+  return {
+    ids,
+    text: say(
+      lang,
+      `${first.name.tr} bugün çok iyi gidiyor. ${first.description.tr} Yanına ${second.name.tr} da durur. Hangisini ayırayım?`,
+      `The ${first.name.en} is the one I would put down. ${first.description.en} The ${second.name.en} sits well beside it. Which shall I add?`,
+    ),
+  };
+}
+
+function addedReply(picks: { item: MenuItem; quantity: number }[], lang: Lang, lines: CartLine[]) {
+  const parts = picks.map((pick) => `${pick.quantity} ${pick.item.name[lang]}`);
+  const pairId = picks.length === 1 ? WITH[picks[0].item.id] : undefined;
+  const pair = pairId && !lines.some((line) => line.itemId === pairId) && !picks.some((pick) => pick.item.id === pairId) ? getItem(pairId) : undefined;
+  if (!pair) {
+    return {
+      reply: say(lang, `Ekledim: ${parts.join(", ")}. Başka bir şey ister misiniz?`, `I added ${parts.join(", ")}. Would you like anything else?`),
+      offerIds: [] as string[],
+    };
+  }
+  return {
+    reply: say(
+      lang,
+      `Ekledim: ${parts.join(", ")}. Yanına ${pair.name.tr} da iyi gider, ${pair.description.tr} Koyayım mı?`,
+      `I added ${parts.join(", ")}. The ${pair.name.en} goes with it. ${pair.description.en} Shall I add one?`,
+    ),
+    offerIds: [pair.id],
+  };
+}
+
+export function interpret(raw: string, ctx: { lang: Lang; lines: CartLine[]; offerIds?: string[] }): WaiterResult {
   const spoken = detectLang(raw, ctx.lang);
   const text = fold(raw);
   const lang = spoken;
   const actions: WaiterAction[] = spoken === ctx.lang ? [] : [{ type: "setLang", lang: spoken }];
-  if (!text) {
-    return { reply: say(lang, "Sizi dinliyorum.", "I'm listening."), actions, highlightIds: [] };
+  if (!text || /^(garson|garsonum|waiter|hey)$/.test(text)) {
+    const idea = pitch(lang, ctx.lines);
+    return {
+      reply: say(lang, `Buyurun, buradayım. ${idea.text}`, `Yes, I am here. ${idea.text}`),
+      actions,
+      highlightIds: idea.ids,
+      offerIds: idea.ids,
+    };
+  }
+
+  const offered = (ctx.offerIds ?? []).map((id) => getItem(id)).filter((item) => item != null);
+  if (offered.length && /^(evet|olur|olsun|koy|koyun|tamam|aynen|yes|yeah|sure|please|add it)( lutfen| please)?$/.test(text)) {
+    const both = /(ikis|both|hepsi|all of them)/.test(text);
+    const picks = (both ? offered : offered.slice(0, 1)).filter((item) => !ctx.lines.some((line) => line.itemId === item.id));
+    if (picks.length) {
+      const added = addedReply(picks.map((item) => ({ item, quantity: 1 })), lang, ctx.lines);
+      return {
+        reply: added.reply,
+        actions: [...actions, ...picks.map((item) => ({ type: "add" as const, itemId: item.id, quantity: 1 }))],
+        highlightIds: picks.map((item) => item.id),
+        offerIds: added.offerIds,
+      };
+    }
   }
 
   if (/(sepeti temizle|her seyi sil|clear the cart|cancel the order|siparisi iptal)/.test(text)) {
@@ -153,16 +238,9 @@ export function interpret(raw: string, ctx: { lang: Lang; lines: CartLine[] }): 
     return { reply: cartReply(ctx.lines, lang), actions: [...actions, { type: "openCart" }], highlightIds: [] };
   }
 
-  if (/(oner|tavsiye|recommend|suggest|ne yiyeyim|ne onerirsin)/.test(text)) {
-    return {
-      reply: say(
-        lang,
-        "Tavuklu pilav, Konuma Burger ve günün çorbasını öneririm. Hangisini alayım?",
-        "I recommend the chicken rice, the Konuma Burger, and the daily soup. Which shall I add?",
-      ),
-      actions,
-      highlightIds: ["chicken-rice", "konuma-burger", "daily-soup"],
-    };
+  if (/(oner|tavsiye|recommend|suggest|ne yiyeyim|ne onerirsin|aciktim|karnim|karar ver|hungry|surprise me|bir sey)/.test(text) && orderedItems(text).length === 0) {
+    const idea = pitch(lang, ctx.lines);
+    return { reply: idea.text, actions, highlightIds: idea.ids, offerIds: idea.ids };
   }
 
   const question = /(nedir|nasil|what is|tell me|acikla)/.test(text);
@@ -191,10 +269,12 @@ export function interpret(raw: string, ctx: { lang: Lang; lines: CartLine[] }): 
   }
 
   if (picks.length > 0 && !question) {
+    const added = addedReply(picks, lang, ctx.lines);
     return {
-      reply: addedReply(picks, lang),
+      reply: added.reply,
       actions: [...actions, ...picks.map((pick) => ({ type: "add" as const, itemId: pick.item.id, quantity: pick.quantity }))],
-      highlightIds: picks.map((pick) => pick.item.id),
+      highlightIds: [...picks.map((pick) => pick.item.id), ...added.offerIds],
+      offerIds: added.offerIds,
     };
   }
 
@@ -208,22 +288,26 @@ export function interpret(raw: string, ctx: { lang: Lang; lines: CartLine[] }): 
         highlightIds: MENU.filter((item) => item.category === category).map((item) => item.id),
       };
     }
+    const idea = pitch(lang, ctx.lines);
     return {
       reply: say(
         lang,
-        "Menümüz: sıcak çorba, tereyağlı pilav, tavuklu pilav, burger, gözleme, makarna, kahve ve çay.",
-        "Our menu is hot soup, butter rice, chicken rice, burger, gozleme, pasta, coffee, and tea.",
+        `Menümüz sıcak çorba, pilav, burger, gözleme, makarna, kahve ve çay. ${idea.text}`,
+        `We have soup, rice, a burger, gozleme, pasta, coffee, and tea. ${idea.text}`,
       ),
       actions: [...actions, { type: "openMenu" }],
-      highlightIds: [],
+      highlightIds: idea.ids,
+      offerIds: idea.ids,
     };
   }
 
   if (/(merhaba|selam|hello|\bhi\b|hey|iyi aksamlar|good evening)/.test(text)) {
+    const idea = pitch(lang, ctx.lines);
     return {
-      reply: say(lang, "Hoş geldiniz. Türkçe veya İngilizce sipariş verebilirsiniz.", "Welcome. You can order in Turkish or English."),
+      reply: say(lang, `Hoş geldiniz. ${idea.text}`, `Welcome. ${idea.text}`),
       actions,
-      highlightIds: [],
+      highlightIds: idea.ids,
+      offerIds: idea.ids,
     };
   }
 
@@ -243,13 +327,15 @@ export function interpret(raw: string, ctx: { lang: Lang; lines: CartLine[] }): 
     };
   }
 
+  const idea = pitch(lang, ctx.lines);
   return {
     reply: say(
       lang,
-      "Bunu menümüzde bulamadım. Çorba, pilav, tavuklu pilav, burger, gözleme, makarna, kahve veya çay söyleyebilirsiniz.",
-      "That is not on our menu. You can order soup, rice, chicken rice, a burger, gozleme, pasta, coffee, or tea.",
+      `Bunu tam çıkaramadım. ${idea.text}`,
+      `I did not quite catch a dish in that. ${idea.text}`,
     ),
     actions,
-    highlightIds: [],
+    highlightIds: idea.ids,
+    offerIds: idea.ids,
   };
 }

@@ -6,7 +6,9 @@ const FACE_ID = process.env.SIMLI_FACE_ID || "c65af549-9105-442a-92a3-dc6c89e341
 
 export async function POST() {
   const apiKey = process.env.SIMLI_API_KEY;
-  if (!apiKey) return NextResponse.json({ configured: false });
+  if (!apiKey) {
+    return NextResponse.json({ configured: false, error: "SIMLI_API_KEY is not configured." });
+  }
 
   try {
     const [tokenRes, iceRes] = await Promise.all([
@@ -31,13 +33,21 @@ export async function POST() {
     ]);
 
     if (!tokenRes.ok) {
-      return NextResponse.json({ configured: false }, { status: 502 });
+      return NextResponse.json(
+        { configured: true, error: `Simli token request failed (${tokenRes.status}).` },
+        { status: 502 },
+      );
     }
 
     const token = (await tokenRes.json()) as { session_token?: string };
     const ice = iceRes.ok ? ((await iceRes.json()) as { iceServers?: RTCIceServer[] } | RTCIceServer[]) : [];
     const iceServers = Array.isArray(ice) ? ice : ice.iceServers ?? [];
-    if (!token.session_token) return NextResponse.json({ configured: false }, { status: 502 });
+    if (!token.session_token) {
+      return NextResponse.json(
+        { configured: true, error: "Simli did not return a session token." },
+        { status: 502 },
+      );
+    }
 
     return NextResponse.json({
       configured: true,
@@ -45,6 +55,9 @@ export async function POST() {
       iceServers,
     });
   } catch {
-    return NextResponse.json({ configured: false }, { status: 502 });
+    return NextResponse.json(
+      { configured: true, error: "Unable to reach Simli token service." },
+      { status: 502 },
+    );
   }
 }

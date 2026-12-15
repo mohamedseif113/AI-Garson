@@ -2,7 +2,7 @@ export type Lang = "tr" | "en";
 
 export type Category = "soups" | "rice" | "burgers" | "gozleme" | "pasta" | "drinks";
 
-export type VoiceState = "idle" | "listening" | "thinking" | "speaking";
+export type VoiceState = "idle" | "standby" | "listening" | "thinking" | "speaking";
 
 export type OrderStatus = "pending" | "preparing" | "ready" | "served";
 

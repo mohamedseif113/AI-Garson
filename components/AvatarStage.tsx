@@ -4,10 +4,13 @@ import { bindAvatar, openAvatarAttempt } from "@/lib/liveAvatar";
 import type { VoiceState } from "@/lib/types";
 import { useEffect, useRef, useState } from "react";
 
+const MAX_RETRIES = 5;
+
 export function AvatarStage({ state, caption }: { state: VoiceState; caption: string }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
   const [live, setLive] = useState(false);
+  const [statusNote, setStatusNote] = useState<string | null>(null);
 
   useEffect(() => {
     const video = videoRef.current;
@@ -15,6 +18,8 @@ export function AvatarStage({ state, caption }: { state: VoiceState; caption: st
     if (!video || !audio) return;
 
     let stopped = false;
+    let retryTimer: number | null = null;
+    let retries = 0;
     let finishSpeech: (() => void) | null = null;
     const clientRef: { current: import("simli-client").SimliClient | null } = { current: null };
 
@@ -23,17 +28,54 @@ export function AvatarStage({ state, caption }: { state: VoiceState; caption: st
     };
     window.addEventListener("pointerdown", prime);
 
-    const attempt = openAvatarAttempt();
+    const scheduleReconnect = (reason: string) => {
+      if (stopped || retryTimer !== null) return;
+      if (retries >= MAX_RETRIES) {
+        setStatusNote(reason);
+        return;
+      }
+      const delay = Math.min(15000, 2000 * 2 ** retries);
+      retries += 1;
+      setStatusNote(`${reason} Retrying...`);
+      retryTimer = window.setTimeout(() => {
+        retryTimer = null;
+        if (!stopped) void connect();
+      }, delay);
+    };
 
     const connect = async () => {
-      const response = await fetch("/api/simli-token", { method: "POST" });
-      const data = (await response.json()) as {
+      if (stopped) return;
+      const attempt = openAvatarAttempt();
+
+      let data: {
         configured?: boolean;
+        error?: string;
         session_token?: string;
         iceServers?: RTCIceServer[];
       };
-      if (stopped || !data.session_token) {
+
+      try {
+        const response = await fetch("/api/simli-token", { method: "POST" });
+        data = (await response.json()) as typeof data;
+      } catch {
         bindAvatar(attempt, null);
+        scheduleReconnect("Avatar service unreachable.");
+        return;
+      }
+
+      if (stopped) return;
+
+      if (data.configured === false) {
+        bindAvatar(attempt, null);
+        setLive(false);
+        setStatusNote(data.error || "Simli not configured (local avatar active).");
+        return;
+      }
+
+      if (!data.session_token) {
+        bindAvatar(attempt, null);
+        setLive(false);
+        scheduleReconnect(data.error || "Avatar token unavailable.");
         return;
       }
 
@@ -42,17 +84,31 @@ export function AvatarStage({ state, caption }: { state: VoiceState; caption: st
       const ice = data.iceServers?.length ? data.iceServers : null;
       const client = new SimliClient(data.session_token, video, audio, ice, LogLevel.ERROR, ice ? "p2p" : "livekit");
       clientRef.current = client;
+
       client.on("start", () => {
-        if (!stopped) setLive(true);
+        if (stopped) return;
+        retries = 0;
+        setLive(true);
+        setStatusNote(null);
+        void audio.play().catch(() => undefined);
       });
+
       client.on("stop", () => {
-        if (!stopped) setLive(false);
+        if (stopped) return;
+        setLive(false);
+        finishSpeech?.();
+        bindAvatar(attempt, null);
+        clientRef.current = null;
+        scheduleReconnect("Avatar disconnected.");
       });
 
       try {
         await client.start();
       } catch {
         bindAvatar(attempt, null);
+        setLive(false);
+        clientRef.current = null;
+        scheduleReconnect("Avatar connection failed.");
         return;
       }
       if (stopped) {
@@ -64,6 +120,14 @@ export function AvatarStage({ state, caption }: { state: VoiceState; caption: st
         clear: () => {
           client.ClearBuffer();
           finishSpeech?.();
+        },
+        setMuted: (muted: boolean) => {
+          audio.muted = muted;
+        },
+        push: (pcm) => {
+          for (let offset = 0; offset < pcm.length; offset += 6000) {
+            client.sendAudioData(pcm.subarray(offset, offset + 6000));
+          }
         },
         speak: (pcm) =>
           new Promise<void>((resolve) => {
@@ -100,10 +164,13 @@ export function AvatarStage({ state, caption }: { state: VoiceState; caption: st
 
     return () => {
       stopped = true;
+      if (retryTimer !== null) window.clearTimeout(retryTimer);
       window.removeEventListener("pointerdown", prime);
-      bindAvatar(attempt, null);
+      const cleanupAttempt = openAvatarAttempt();
+      bindAvatar(cleanupAttempt, null);
       finishSpeech?.();
       void clientRef.current?.stop();
+      clientRef.current = null;
     };
   }, []);
 
@@ -129,6 +196,14 @@ export function AvatarStage({ state, caption }: { state: VoiceState; caption: st
         />
       </div>
       <audio ref={audioRef} autoPlay />
+      {statusNote && (
+        <div
+          role="status"
+          className="pointer-events-none absolute left-1/2 top-3 -translate-x-1/2 rounded-full border border-white/15 bg-black/55 px-3 py-1 text-[11px] text-[#f3f6fb]/75 backdrop-blur-sm"
+        >
+          {statusNote}
+        </div>
+      )}
       <div className="pointer-events-none absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-[#05070d] to-transparent" />
       <p className="pointer-events-none absolute inset-x-6 bottom-4 text-center text-sm text-[#f3f6fb]/85 drop-shadow md:text-base">
         {caption}

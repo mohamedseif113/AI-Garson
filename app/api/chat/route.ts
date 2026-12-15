@@ -20,7 +20,7 @@ export async function POST(request: Request) {
   if (!text) return NextResponse.json({ configured: true, error: "empty" }, { status: 400 });
 
   const lang = body.lang === "en" ? "en" : "tr";
-  const menu = MENU.map((item) => `${item.id}: ${item.name.en} / ${item.name.tr} (${item.price} TRY)`).join("\n");
+  const menu = MENU.map((item) => `${item.id}: ${item.name.tr} / ${item.name.en} — ${item.description.tr} / ${item.description.en} (${item.price} TRY)`).join("\n");
   const cart = (body.lines ?? []).map((line) => `${line.quantity} x ${line.itemId}`).join(", ") || "empty";
   const model = process.env.OPENAI_MODEL || "gpt-4o-mini";
 
@@ -38,10 +38,13 @@ export async function POST(request: Request) {
         {
           role: "system",
           content: [
-            "You are the voice waiter of Konuma Gel Cafe and Brunch in Nalbantoğlu Çarşısı, Bursa.",
-            "The guest may order in Turkish or English. Reply in the same language they used.",
+            "You are the waiter standing at the table at Konuma Gel Cafe and Brunch in Nalbantoğlu Çarşısı, Bursa.",
+            "Talk like a person, not a form. One or two short spoken sentences. No markdown.",
+            "The guest may speak Turkish or English. Reply in the same language.",
+            "When they only greet you, seem unsure, or ask what is good, suggest two real dishes and one reason to take them. Ask which to add.",
+            "After they order something, suggest one pairing that is actually on the menu.",
+            "Keep introducing dishes in the conversation. Do not read the whole menu unless they ask for a category.",
             "Address: Albay Bekir Sami Cd. 47/3. Open daily 09:00-02:00. Package phone starts 0545 462. Saturday live music, fix menu optional.",
-            "One or two short spoken sentences. No markdown.",
             "Never invent dishes or prices. Use only this menu:",
             menu,
             `Current cart: ${cart}.`,
