@@ -2,10 +2,11 @@ import { NextResponse } from "next/server";
 
 export const dynamic = "force-dynamic";
 
-const FACE_ID = process.env.SIMLI_FACE_ID || "c65af549-9105-442a-92a3-dc6c89e34149";
+const DEFAULT_FACE_ID = "c65af549-9105-442a-92a3-dc6c89e34149";
 
 export async function POST() {
-  const apiKey = process.env.SIMLI_API_KEY;
+  const apiKey = process.env.SIMLI_API_KEY?.trim();
+  const faceId = process.env.SIMLI_FACE_ID?.trim() || DEFAULT_FACE_ID;
   if (!apiKey) {
     return NextResponse.json({ configured: false, error: "SIMLI_API_KEY is not configured." });
   }
@@ -19,7 +20,7 @@ export async function POST() {
           "x-simli-api-key": apiKey,
         },
         body: JSON.stringify({
-          faceId: FACE_ID,
+          faceId,
           handleSilence: true,
           maxSessionLength: 3600,
           maxIdleTime: 3600,

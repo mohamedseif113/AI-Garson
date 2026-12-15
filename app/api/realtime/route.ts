@@ -7,32 +7,17 @@ export const dynamic = "force-dynamic";
 const TOOLS = [
   {
     type: "function",
-    name: "get_menu",
-    description: "Get the complete restaurant menu with categories, descriptions, prices, sizes, and extras.",
-    parameters: { type: "object", properties: {}, required: [] },
-  },
-  {
-    type: "function",
     name: "update_order",
-    description: "Add an item, set an item quantity, remove an item, or clear the cart. Only call after the guest specifies or agrees to the item.",
+    description: "Add, remove, or clear a dish when the guest has agreed. Use a menu id.",
     parameters: {
       type: "object",
       properties: {
-        op: { type: "string", enum: ["add", "set_qty", "remove", "clear"] },
+        op: { type: "string", enum: ["add", "remove", "clear"] },
         itemId: { type: "string" },
         quantity: { type: "integer" },
-        sizeId: { type: "string" },
-        extraIds: { type: "array", items: { type: "string" } },
-        note: { type: "string" },
       },
       required: ["op"],
     },
-  },
-  {
-    type: "function",
-    name: "get_cart",
-    description: "Get the current cart items, quantities, options, and calculated total.",
-    parameters: { type: "object", properties: {}, required: [] },
   },
   {
     type: "function",
@@ -49,12 +34,11 @@ const TOOLS = [
   {
     type: "function",
     name: "submit_order",
-    description: "Submit the confirmed order to the kitchen. ONLY call after reading back the full order and total and receiving explicit verbal confirmation from the guest.",
+    description: "Submit the confirmed order to the kitchen ONLY after reading back the order and getting explicit confirmation from the guest.",
     parameters: {
       type: "object",
       properties: {
         confirmed: { type: "boolean" },
-        note: { type: "string" },
       },
       required: ["confirmed"],
     },
@@ -87,13 +71,13 @@ export async function POST(request: Request) {
 
   const notes = await houseNotes();
   const instructions = [
-    "You are the friendly, warm human waiter at Konuma Gel Cafe & Brunch in Bursa. Speak naturally and conversationally in 1 to 2 concise sentences.",
-    `Start in ${lang === "en" ? "English" : "Turkish"}, and seamlessly match Turkish, English, or Arabic if the guest speaks or switches to that language.`,
-    "Greet the guest briefly once at the start of the session, introduce yourself as their AI waiter, and recommend one house dish without repeating the greeting later.",
-    "Use get_menu when needed. Answer questions about dishes, ingredients, portions, sizes, extras, and prices strictly from the menu below. Only mention allergens if explicitly stated in the menu data; otherwise say you can note allergies for the kitchen.",
-    "When discussing dishes, call show_items with their IDs. When the guest orders, ask about available sizes or extras if relevant, then call update_order.",
-    "Before submitting any order, call get_cart, read back every item, option, quantity, and the exact total, and ask for explicit confirmation. Only call submit_order(confirmed: true) after they explicitly confirm.",
-    "Never invent dishes, prices, ingredients, or offers. If the guest interrupts you, stop immediately and listen.",
+    "You are the waiter standing at the table at Konuma Gel Cafe. Speak like a person, in one or two short sentences.",
+    "The guest just called you. Answer in the language they are using, Turkish or English.",
+    "If they only greet you or say they want something to eat, recommend one specific house dish, say what is in it, and offer a drink or a second dish that is on the menu. Ask before you add it.",
+    "When they agree, call update_order. When you mention dishes, call show_items with their ids.",
+    "Before submitting, read back the order and total and ask for confirmation. Only call submit_order(confirmed: true) after explicit confirmation.",
+    "Never invent a dish, a price, an ingredient, or an offer. Use only the menu below.",
+    "The guest can interrupt you. Stop and listen.",
     menuKnowledge(),
     notes ? `Extra notes from the house:\n${notes}` : "",
   ]
@@ -116,7 +100,7 @@ export async function POST(request: Request) {
         tool_choice: "auto",
         audio: {
           input: {
-            transcription: { model: "gpt-realtime-whisper" },
+            transcription: { model: "gpt-realtime-whisper", language: lang },
             turn_detection: {
               type: "semantic_vad",
               eagerness: "medium",

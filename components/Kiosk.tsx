@@ -55,15 +55,11 @@ export function Kiosk({ initialTable }: { initialTable: number }) {
   const offerRef = useRef<string[]>([]);
   const bridgeRef = useRef<{
     apply: (actions: WaiterAction[]) => void;
-    setQty: (itemId: string, quantity: number, sizeId?: string, extraIds?: string[], note?: string) => string;
-    addItem: (itemId: string, quantity: number, sizeId?: string, extraIds?: string[], note?: string) => string;
-    submit: (note?: string) => Promise<string>;
+    submit: () => Promise<string>;
     highlight: (ids: string[]) => void;
     note: (text: string, role: "guest" | "garson") => void;
   }>({
     apply: () => undefined,
-    setQty: () => "No change.",
-    addItem: () => "No change.",
     submit: async () => "No order.",
     highlight: () => undefined,
     note: () => undefined,
@@ -84,44 +80,20 @@ export function Kiosk({ initialTable }: { initialTable: number }) {
   }, [turns]);
 
   const voice = useVoice(lang, (text) => handlerRef.current(text), {
-    cart: () => {
-      if (!linesRef.current.length) return "Cart is empty.";
-      const sum = linesRef.current.reduce((acc, l) => acc + l.unitPrice * l.quantity, 0);
-      const list = linesRef.current
-        .map((l) => `${l.quantity}x ${l.name.en} (${l.itemId}${l.sizeId ? `, size=${l.sizeId}` : ""}) @ ${l.unitPrice} TRY`)
-        .join("; ");
-      return `${list}. Total: ${sum} TRY.`;
-    },
+    cart: () => linesRef.current.map((line) => `${line.quantity} ${line.name.tr}`).join(", ") || "empty",
     onAction: (action) => {
-      if (action.op === "clear") {
-        bridgeRef.current.apply([{ type: "clearCart" }]);
-        return "Order cleared.";
-      }
+      if (action.op === "clear") bridgeRef.current.apply([{ type: "clearCart" }]);
       if (action.op === "add" && action.itemId && getItem(action.itemId)) {
-        return bridgeRef.current.addItem(
-          action.itemId,
-          Math.min(12, Math.max(1, action.quantity || 1)),
-          action.sizeId,
-          action.extraIds,
-          action.note,
-        );
-      }
-      if (action.op === "set_qty" && action.itemId && getItem(action.itemId)) {
-        return bridgeRef.current.setQty(
-          action.itemId,
-          Math.max(0, Math.min(12, action.quantity ?? 1)),
-          action.sizeId,
-          action.extraIds,
-          action.note,
-        );
+        bridgeRef.current.apply([{ type: "add", itemId: action.itemId, quantity: Math.min(12, Math.max(1, action.quantity || 1)) }]);
+        return `Added ${action.quantity || 1} ${action.itemId}.`;
       }
       if (action.op === "remove" && action.itemId) {
         bridgeRef.current.apply([{ type: "remove", itemId: action.itemId }]);
         return `Removed ${action.itemId}.`;
       }
-      return "No change.";
+      return action.op === "clear" ? "Order cleared." : "No change.";
     },
-    onSubmitOrder: (note) => bridgeRef.current.submit(note),
+    onSubmitOrder: () => bridgeRef.current.submit(),
     onHighlight: (ids) => bridgeRef.current.highlight(ids),
     onHeard: (text) => bridgeRef.current.note(text, "guest"),
     onSaid: (text) => bridgeRef.current.note(text, "garson"),
@@ -183,27 +155,6 @@ export function Kiosk({ initialTable }: { initialTable: number }) {
   };
 
   bridgeRef.current.apply = apply;
-  bridgeRef.current.addItem = (itemId, quantity, sizeId, extraIds, note) => {
-    const item = getItem(itemId);
-    if (!item) return "Item not found.";
-    pushLine(itemId, quantity, sizeId, extraIds ?? [], note ?? "");
-    return `Added ${quantity}x ${item.name.en}.`;
-  };
-  bridgeRef.current.setQty = (itemId, quantity) => {
-    const item = getItem(itemId);
-    if (!item) return "Item not found.";
-    if (quantity <= 0) {
-      setLines((current) => current.filter((l) => l.itemId !== itemId));
-      return `Removed ${item.name.en}.`;
-    }
-    const exists = linesRef.current.some((l) => l.itemId === itemId);
-    if (!exists) {
-      pushLine(itemId, quantity);
-      return `Added ${quantity}x ${item.name.en}.`;
-    }
-    setLines((current) => current.map((l) => (l.itemId === itemId ? { ...l, quantity } : l)));
-    return `Updated ${item.name.en} quantity to ${quantity}.`;
-  };
   bridgeRef.current.highlight = setHighlight;
   bridgeRef.current.note = (text, role) => {
     setTurns((current) => [...current, { id: `${Date.now()}-${role}`, role, text }]);
@@ -263,12 +214,12 @@ export function Kiosk({ initialTable }: { initialTable: number }) {
       : voice.phase === "thinking"
         ? ui.thinking
         : voice.phase === "speaking"
-          ? turns.at(-1)?.text ?? ui.speaking
+          ? ui.speaking
           : `${spotItem.name[lang]}. ${spotItem.description[lang]}`;
 
-  const submitOrder = async (noteOverride?: string) => {
+  bridgeRef.current.submit = async () => {
     const currentLines = linesRef.current;
-    if (!currentLines.length) return "Cart is empty. Cannot submit an empty order.";
+    if (!currentLines.length) return "Cart is empty.";
     const orderTotal = currentLines.reduce((sum, line) => sum + line.unitPrice * line.quantity, 0);
     const order: Order = {
       id: `A${Date.now().toString(36).toUpperCase()}`,
@@ -277,7 +228,7 @@ export function Kiosk({ initialTable }: { initialTable: number }) {
       status: "pending",
       lines: currentLines,
       total: orderTotal,
-      note: noteOverride?.trim() || orderNote,
+      note: orderNote,
       lang,
     };
     await syncOrder(order);
@@ -286,22 +237,19 @@ export function Kiosk({ initialTable }: { initialTable: number }) {
     setReview(false);
     setOrderOpen(false);
     setSent(order);
-    return JSON.stringify({ orderId: order.id, status: order.status, table: order.table, total: order.total });
+    return `Order ${order.id} confirmed for table ${order.table}. Total: ${order.total} TRY.`;
   };
-
-  bridgeRef.current.submit = submitOrder;
 
   const confirm = async () => {
     if (!lines.length || busyRef.current) return;
     busyRef.current = true;
-    const orderTotal = total;
     const order: Order = {
       id: `A${Date.now().toString(36).toUpperCase()}`,
       table,
       createdAt: new Date().toISOString(),
       status: "pending",
       lines,
-      total: orderTotal,
+      total,
       note: orderNote,
       lang,
     };
@@ -346,16 +294,6 @@ export function Kiosk({ initialTable }: { initialTable: number }) {
             </button>
           ))}
         </div>
-        {turns.length > 0 && (
-          <div className="absolute bottom-14 left-3 z-20 max-w-[70%] space-y-1">
-            {turns.slice(-2).map((turn) => (
-              <p key={turn.id} className="rounded-2xl bg-black/45 px-3 py-2 text-sm backdrop-blur">
-                <span className="mr-2 text-[10px] uppercase tracking-[0.16em] text-[#d4af7a]">{turn.role === "guest" ? (lang === "tr" ? "Siz" : "You") : "Garson"}</span>
-                {turn.text}
-              </p>
-            ))}
-          </div>
-        )}
       </section>
 
       <section className="relative flex h-1/2 min-h-0 flex-col bg-[linear-gradient(160deg,#14161d_0%,#0a0c12_55%,#05070d_100%)]">
@@ -391,66 +329,13 @@ export function Kiosk({ initialTable }: { initialTable: number }) {
         </div>
       </section>
 
-      <div className="fixed bottom-5 left-5 z-30 flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          onClick={() => setComposer((open) => !open)}
-          className="flex h-12 items-center rounded-full border border-white/15 bg-black/50 px-4 text-sm backdrop-blur"
-        >
-          {ui.type}
-        </button>
-        {!voice.needsTap && (
-          <>
-            <span className="flex h-12 items-center gap-2 rounded-full border border-white/15 bg-black/50 px-3.5 text-xs backdrop-blur">
-              <span
-                className={`h-2 w-2 rounded-full ${
-                  voice.phase === "speaking"
-                    ? "bg-[#d4af7a]"
-                    : voice.phase === "listening"
-                      ? "bg-emerald-400"
-                      : voice.phase === "thinking"
-                        ? "bg-amber-300"
-                        : "bg-white/40"
-                }`}
-              />
-              <span>
-                {voice.phase === "listening"
-                  ? ui.listening
-                  : voice.phase === "speaking"
-                    ? ui.speaking
-                    : voice.phase === "thinking"
-                      ? ui.thinking
-                      : ui.standby}
-              </span>
-            </span>
-            <button
-              type="button"
-              onClick={voice.toggleMicMute}
-              className={`flex h-12 items-center rounded-full border px-3.5 text-xs backdrop-blur ${
-                voice.micMuted ? "border-red-400/50 bg-red-950/60 text-red-200" : "border-white/15 bg-black/50"
-              }`}
-            >
-              {voice.micMuted ? (lang === "tr" ? "Mikrofon Kapalı" : "Mic Muted") : ui.mic}
-            </button>
-            <button
-              type="button"
-              onClick={voice.toggleSpeakerMute}
-              className={`flex h-12 items-center rounded-full border px-3.5 text-xs backdrop-blur ${
-                voice.speakerMuted ? "border-red-400/50 bg-red-950/60 text-red-200" : "border-white/15 bg-black/50"
-              }`}
-            >
-              {voice.speakerMuted ? (lang === "tr" ? "Ses Kapalı" : "Muted") : lang === "tr" ? "Ses" : "Speaker"}
-            </button>
-            <button
-              type="button"
-              onClick={voice.endConversation}
-              className="flex h-12 items-center rounded-full border border-red-400/40 bg-black/55 px-3.5 text-xs text-red-200 backdrop-blur"
-            >
-              {lang === "tr" ? "Bitir" : "End"}
-            </button>
-          </>
-        )}
-      </div>
+      <button
+        type="button"
+        onClick={() => setComposer((open) => !open)}
+        className="fixed bottom-5 left-5 z-30 flex h-12 items-center rounded-full border border-white/15 bg-black/50 px-4 text-sm backdrop-blur"
+      >
+        {ui.type}
+      </button>
       <Link href="/kitchen" className="fixed bottom-6 right-4 z-30 text-xs tracking-[0.18em] text-[#f3f6fb]/45 uppercase">
         {ui.kitchen}
       </Link>

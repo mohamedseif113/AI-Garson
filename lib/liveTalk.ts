@@ -1,15 +1,7 @@
 import { avatarClear, avatarLive, avatarPush } from "./liveAvatar";
-import { MENU } from "./menu";
 import type { Lang } from "./types";
 
-export type LiveAction = {
-  op: "add" | "set_qty" | "remove" | "clear";
-  itemId?: string;
-  quantity?: number;
-  sizeId?: string;
-  extraIds?: string[];
-  note?: string;
-};
+export type LiveAction = { op: "add" | "remove" | "clear"; itemId?: string; quantity?: number };
 
 export type LiveHandlers = {
   cart: () => string;
@@ -17,16 +9,12 @@ export type LiveHandlers = {
   onHeard: (text: string) => void;
   onSaid: (text: string) => void;
   onAction: (action: LiveAction) => string;
-  onSubmitOrder: (note?: string) => Promise<string>;
+  onSubmitOrder?: () => Promise<string>;
   onHighlight: (ids: string[]) => void;
   onIdle: () => void;
 };
 
-export type Talk = {
-  close: () => void;
-  setMicMuted: (muted: boolean) => void;
-  setSpeakerMuted: (muted: boolean) => void;
-};
+type Talk = { close: () => void };
 
 function floatToPcm16(samples: Float32Array, inputRate: number): Uint8Array {
   const targetRate = 16000;
@@ -43,12 +31,7 @@ function floatToPcm16(samples: Float32Array, inputRate: number): Uint8Array {
   return new Uint8Array(out.buffer);
 }
 
-export async function openLiveTalk(
-  opening: string,
-  lang: Lang,
-  handlers: LiveHandlers,
-  options?: { micMuted?: boolean; speakerMuted?: boolean },
-): Promise<Talk | null> {
+export async function openLiveTalk(opening: string, lang: Lang, handlers: LiveHandlers): Promise<Talk | null> {
   const tokenResponse = await fetch("/api/realtime", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -57,26 +40,27 @@ export async function openLiveTalk(
   const token = (await tokenResponse.json()) as { configured?: boolean; value?: string; error?: string };
   if (!token.configured || !token.value) return null;
 
+  await new Promise((resolve) => window.setTimeout(resolve, 180));
   const stream = await navigator.mediaDevices.getUserMedia({
-    audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+    audio: { echoCancellation: true, noiseSuppression: true },
   });
-  let micMuted = Boolean(options?.micMuted);
-  let speakerMuted = Boolean(options?.speakerMuted);
-  for (const track of stream.getAudioTracks()) track.enabled = !micMuted;
-
   const pc = new RTCPeerConnection();
   const audio = new Audio();
   audio.autoplay = true;
   let closed = false;
-  let bargeInMuted = false;
-  let activeResponseId: string | null = null;
+  let idle: number | null = null;
   const calls = new Set<string>();
+
+  const armIdle = () => {
+    if (idle) window.clearTimeout(idle);
+    idle = window.setTimeout(() => finish(true), 22000);
+  };
 
   let ready = false;
   let tapCtx: AudioContext | null = null;
   let tapNode: ScriptProcessorNode | null = null;
-
   const cleanup = () => {
+    if (idle) window.clearTimeout(idle);
     tapNode?.disconnect();
     tapNode = null;
     void tapCtx?.close();
@@ -97,7 +81,7 @@ export async function openLiveTalk(
   pc.ontrack = (event) => {
     const remoteStream = event.streams[0];
     audio.srcObject = remoteStream;
-    audio.muted = avatarLive() || speakerMuted || bargeInMuted;
+    audio.muted = avatarLive();
     void audio.play().catch(() => undefined);
 
     if (!tapCtx && remoteStream) {
@@ -110,10 +94,10 @@ export async function openLiveTalk(
         const silence = ctx.createGain();
         silence.gain.value = 0;
         processor.onaudioprocess = (e) => {
-          if (closed || bargeInMuted) return;
+          if (closed) return;
           const live = avatarLive();
-          audio.muted = live || speakerMuted;
-          if (!live || speakerMuted) return;
+          audio.muted = live;
+          if (!live) return;
           const input = e.inputBuffer.getChannelData(0);
           avatarPush(floatToPcm16(input, ctx.sampleRate));
         };
@@ -125,7 +109,6 @@ export async function openLiveTalk(
       }
     }
   };
-
   for (const track of stream.getTracks()) pc.addTrack(track);
   const channel = pc.createDataChannel("oai-events");
 
@@ -142,47 +125,19 @@ export async function openLiveTalk(
         op?: string;
         itemId?: string;
         quantity?: number;
-        sizeId?: string;
-        extraIds?: string[];
-        note?: string;
         itemIds?: string[];
         confirmed?: boolean;
       };
-      if (name === "get_menu") {
-        output = JSON.stringify(
-          MENU.map((m) => ({
-            id: m.id,
-            category: m.category,
-            name: m.name,
-            description: m.description,
-            price: m.price,
-            portion: m.portion,
-            sizes: m.sizes,
-            extras: m.extras,
-          })),
-        );
-      } else if (name === "get_cart") {
-        output = handlers.cart();
-      } else if (name === "show_items") {
-        handlers.onHighlight((args.itemIds ?? []).filter((id) => typeof id === "string"));
-      } else if (
-        name === "update_order" &&
-        (args.op === "add" || args.op === "set_qty" || args.op === "remove" || args.op === "clear")
-      ) {
-        output = handlers.onAction({
-          op: args.op,
-          itemId: args.itemId,
-          quantity: args.quantity,
-          sizeId: args.sizeId,
-          extraIds: args.extraIds,
-          note: args.note,
-        });
+      if (name === "show_items") handlers.onHighlight((args.itemIds ?? []).filter((id) => typeof id === "string"));
+      if (name === "update_order" && (args.op === "add" || args.op === "remove" || args.op === "clear")) {
+        output = handlers.onAction({ op: args.op, itemId: args.itemId, quantity: args.quantity });
         if (args.itemId) handlers.onHighlight([args.itemId]);
-      } else if (name === "submit_order") {
+      }
+      if (name === "submit_order") {
         if (!args.confirmed) {
-          output = "Order was NOT submitted because confirmed was false. Ask the guest for explicit confirmation first.";
+          output = "Ask the guest for explicit confirmation before submitting.";
         } else {
-          output = await handlers.onSubmitOrder(args.note);
+          output = handlers.onSubmitOrder ? await handlers.onSubmitOrder() : "Order ready to confirm on screen.";
         }
       }
     } catch {
@@ -211,54 +166,33 @@ export async function openLiveTalk(
   channel.addEventListener("message", (event) => {
     const message = JSON.parse(event.data as string) as {
       type?: string;
+      delta?: string;
       transcript?: string;
       name?: string;
       arguments?: string;
       call_id?: string;
-      response?: { id?: string };
     };
-
     if (message.type === "input_audio_buffer.speech_started") {
-      bargeInMuted = true;
+      if (idle) window.clearTimeout(idle);
       avatarClear();
-      audio.muted = true;
-      if (activeResponseId) {
-        send({ type: "response.cancel" });
-        activeResponseId = null;
-      }
+      audio.muted = avatarLive();
       handlers.onPhase("listening");
     }
-
-    if (message.type === "response.created") {
-      bargeInMuted = false;
-      activeResponseId = message.response?.id ?? "active";
-      audio.muted = avatarLive() || speakerMuted;
-      handlers.onPhase("speaking");
-    }
-
+    if (message.type === "response.created") handlers.onPhase("speaking");
     if (message.type === "conversation.item.input_audio_transcription.completed" && message.transcript) {
       handlers.onHeard(message.transcript);
     }
-
     if (message.type === "response.output_audio_transcript.done" && message.transcript) {
       handlers.onSaid(message.transcript);
     }
-
     if (message.type === "response.function_call_arguments.done" && message.call_id && message.name) {
-      handlers.onPhase("thinking");
       void answerTool(message.call_id, message.name, message.arguments ?? "");
     }
-
-    if (message.type === "response.done") {
-      activeResponseId = null;
-      if (!bargeInMuted) handlers.onPhase("listening");
-    }
+    if (message.type === "response.done") armIdle();
   });
 
   pc.onconnectionstatechange = () => {
-    if (ready && (pc.connectionState === "failed" || pc.connectionState === "closed")) {
-      finish(true);
-    }
+    if (ready && pc.connectionState === "failed") finish(true);
   };
 
   const offer = await pc.createOffer();
@@ -278,16 +212,5 @@ export async function openLiveTalk(
   }
   await pc.setRemoteDescription({ type: "answer", sdp: await sdpResponse.text() });
   ready = true;
-
-  return {
-    close: () => finish(false),
-    setMicMuted: (muted: boolean) => {
-      micMuted = muted;
-      for (const track of stream.getAudioTracks()) track.enabled = !muted;
-    },
-    setSpeakerMuted: (muted: boolean) => {
-      speakerMuted = muted;
-      audio.muted = avatarLive() || speakerMuted || bargeInMuted;
-    },
-  };
+  return { close: () => finish(false) };
 }

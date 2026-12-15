@@ -2,7 +2,6 @@ type Controls = {
   speak: (pcm: Uint8Array) => Promise<void>;
   push: (pcm: Uint8Array) => void;
   clear: () => void;
-  setMuted?: (muted: boolean) => void;
 };
 
 let ticket = 0;
@@ -58,8 +57,4 @@ export function avatarClear() {
 
 export function avatarLive() {
   return status === "live";
-}
-
-export function avatarSetMuted(muted: boolean) {
-  controls?.setMuted?.(muted);
 }

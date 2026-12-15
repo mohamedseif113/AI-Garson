@@ -1,14 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import localFont from "next/font/local";
-import { Inter } from "next/font/google";
 import "./globals.css";
-
-const inter = Inter({
-  subsets: ["latin", "latin-ext"],
-  weight: ["400", "500", "600", "700"],
-  variable: "--font-inter",
-  adjustFontFallback: false,
-});
 
 const playfair = localFont({
   src: [
@@ -37,7 +29,7 @@ export const viewport: Viewport = {
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="tr" translate="no" suppressHydrationWarning>
-      <body translate="no" className={`${inter.variable} ${playfair.variable} antialiased`} suppressHydrationWarning>
+      <body translate="no" className={`${playfair.variable} antialiased`} suppressHydrationWarning>
         {children}
       </body>
     </html>

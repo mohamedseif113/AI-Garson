@@ -121,9 +121,6 @@ export function AvatarStage({ state, caption }: { state: VoiceState; caption: st
           client.ClearBuffer();
           finishSpeech?.();
         },
-        setMuted: (muted: boolean) => {
-          audio.muted = muted;
-        },
         push: (pcm) => {
           for (let offset = 0; offset < pcm.length; offset += 6000) {
             client.sendAudioData(pcm.subarray(offset, offset + 6000));
@@ -204,8 +201,8 @@ export function AvatarStage({ state, caption }: { state: VoiceState; caption: st
           {statusNote}
         </div>
       )}
-      <div className="pointer-events-none absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-[#05070d] to-transparent" />
-      <p className="pointer-events-none absolute inset-x-6 bottom-4 text-center text-sm text-[#f3f6fb]/85 drop-shadow md:text-base">
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-[#05070d] to-transparent" />
+      <p className="pointer-events-none absolute inset-x-6 bottom-2 truncate text-center text-xs text-[#f3f6fb]/75 drop-shadow md:text-sm">
         {caption}
       </p>
     </div>

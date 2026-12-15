@@ -1,7 +1,7 @@
 "use client";
 
-import { avatarClear, avatarLive, avatarSetMuted, avatarSpeak, waitForAvatar } from "@/lib/liveAvatar";
-import { openLiveTalk, type LiveAction, type Talk } from "@/lib/liveTalk";
+import { avatarClear, avatarLive, avatarSpeak, waitForAvatar } from "@/lib/liveAvatar";
+import { openLiveTalk, type LiveAction } from "@/lib/liveTalk";
 import { audioBlobToPcm16 } from "@/lib/pcm";
 import type { Lang, VoiceState } from "@/lib/types";
 import { commandAfterWake } from "@/lib/wakeWord";
@@ -129,7 +129,7 @@ async function chromeLocalReady(langCode: string) {
 export type VoiceSide = {
   cart: () => string;
   onAction: (action: LiveAction) => string;
-  onSubmitOrder: (note?: string) => Promise<string>;
+  onSubmitOrder?: () => Promise<string>;
   onHighlight: (ids: string[]) => void;
   onHeard: (text: string) => void;
   onSaid: (text: string) => void;
@@ -142,7 +142,7 @@ export function useVoice(lang: Lang, onFinal: (text: string) => void, side?: Voi
   const [supported, setSupported] = useState(false);
   const onFinalRef = useRef(onFinal);
   const sideRef = useRef(side);
-  const liveRef = useRef<Talk | null>(null);
+  const liveRef = useRef<{ close: () => void } | null>(null);
   const tokenRef = useRef(0);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const recRef = useRef<Rec | null>(null);
@@ -157,10 +157,6 @@ export function useVoice(lang: Lang, onFinal: (text: string) => void, side?: Voi
   const pendingText = useRef("");
   const localMode = useRef(false);
   const [needsTap, setNeedsTap] = useState(true);
-  const [micMuted, setMicMuted] = useState(false);
-  const [speakerMuted, setSpeakerMuted] = useState(false);
-  const micMutedRef = useRef(false);
-  const speakerMutedRef = useRef(false);
 
   useEffect(() => {
     onFinalRef.current = onFinal;
@@ -395,24 +391,19 @@ export function useVoice(lang: Lang, onFinal: (text: string) => void, side?: Voi
           const hooks = sideRef.current;
           if (hooks && !liveRef.current) {
             try {
-              const talk = await openLiveTalk(
-                heard,
-                langRef.current,
-                {
-                  cart: hooks.cart,
-                  onPhase: setPhase,
-                  onHeard: hooks.onHeard,
-                  onSaid: hooks.onSaid,
-                  onAction: hooks.onAction,
-                  onSubmitOrder: hooks.onSubmitOrder,
-                  onHighlight: hooks.onHighlight,
-                  onIdle: () => {
-                    liveRef.current = null;
-                    if (wakeArmed.current) openEars();
-                  },
+              const talk = await openLiveTalk(heard, langRef.current, {
+                cart: hooks.cart,
+                onPhase: setPhase,
+                onHeard: hooks.onHeard,
+                onSaid: hooks.onSaid,
+                onAction: hooks.onAction,
+                onSubmitOrder: hooks.onSubmitOrder,
+                onHighlight: hooks.onHighlight,
+                onIdle: () => {
+                  liveRef.current = null;
+                  if (wakeArmed.current) openEars();
                 },
-                { micMuted: micMutedRef.current, speakerMuted: speakerMutedRef.current },
-              );
+              });
               if (talk) {
                 liveRef.current = talk;
                 hooks.onHeard(heard);
@@ -473,29 +464,25 @@ export function useVoice(lang: Lang, onFinal: (text: string) => void, side?: Voi
       const hooks = sideRef.current;
       if (hooks && !liveRef.current) {
         setPhase("thinking");
+        await waitForAvatar(4500);
         const greeting =
           langRef.current === "tr"
             ? "Merhaba, masaya yeni oturdum. Beni kısaca karşılayıp bir yemek öner."
             : "Hello, I just sat at the table. Greet me briefly and recommend one dish.";
         try {
-          const talk = await openLiveTalk(
-            greeting,
-            langRef.current,
-            {
-              cart: hooks.cart,
-              onPhase: setPhase,
-              onHeard: hooks.onHeard,
-              onSaid: hooks.onSaid,
-              onAction: hooks.onAction,
-              onSubmitOrder: hooks.onSubmitOrder,
-              onHighlight: hooks.onHighlight,
-              onIdle: () => {
-                liveRef.current = null;
-                if (wakeArmed.current) openEars();
-              },
+          const talk = await openLiveTalk(greeting, langRef.current, {
+            cart: hooks.cart,
+            onPhase: setPhase,
+            onHeard: hooks.onHeard,
+            onSaid: hooks.onSaid,
+            onAction: hooks.onAction,
+            onSubmitOrder: hooks.onSubmitOrder,
+            onHighlight: hooks.onHighlight,
+            onIdle: () => {
+              liveRef.current = null;
+              if (wakeArmed.current) openEars();
             },
-            { micMuted: micMutedRef.current, speakerMuted: speakerMutedRef.current },
-          );
+          });
           if (talk) {
             liveRef.current = talk;
             return;
@@ -767,43 +754,5 @@ export function useVoice(lang: Lang, onFinal: (text: string) => void, side?: Voi
     })();
   };
 
-  const toggleMicMute = () => {
-    const next = !micMutedRef.current;
-    micMutedRef.current = next;
-    setMicMuted(next);
-    liveRef.current?.setMicMuted(next);
-  };
-
-  const toggleSpeakerMute = () => {
-    const next = !speakerMutedRef.current;
-    speakerMutedRef.current = next;
-    setSpeakerMuted(next);
-    liveRef.current?.setSpeakerMuted(next);
-    avatarSetMuted(next);
-    if (audioRef.current) audioRef.current.muted = next;
-  };
-
-  const endConversation = () => {
-    wakeArmed.current = false;
-    stop();
-    setNeedsTap(true);
-  };
-
-  return {
-    phase,
-    setPhase,
-    mouthRef,
-    interim,
-    supported,
-    needsTap,
-    micMuted,
-    speakerMuted,
-    arm,
-    speak,
-    stop,
-    toggleListen,
-    toggleMicMute,
-    toggleSpeakerMute,
-    endConversation,
-  };
+  return { phase, setPhase, mouthRef, interim, supported, needsTap, arm, speak, stop, toggleListen };
 }
