@@ -1,6 +1,7 @@
 "use client";
 
 import { AvatarStage } from "@/components/AvatarStage";
+import { KitchenBoard } from "@/components/KitchenBoard";
 import { MenuSheet } from "@/components/MenuSheet";
 import { OrderSheet } from "@/components/OrderSheet";
 import { ProductDialog } from "@/components/ProductDialog";
@@ -11,26 +12,11 @@ import { copy } from "@/lib/i18n";
 import { FEATURED, getItem, unitPrice } from "@/lib/menu";
 import { syncOrder } from "@/lib/orders";
 import type { CartLine, Category, ChatTurn, Lang, Order } from "@/lib/types";
-import { interpret, type WaiterAction } from "@/lib/waiter";
-import Link from "next/link";
+import type { WaiterAction } from "@/lib/waiter";
 import { useEffect, useRef, useState } from "react";
 
 function lineSignature(itemId: string, sizeId: string | undefined, extraIds: string[], note: string) {
   return [itemId, sizeId ?? "", [...extraIds].sort().join("."), note].join("|");
-}
-
-function asAction(action: unknown): WaiterAction | null {
-  if (!action || typeof action !== "object") return null;
-  const value = action as { type?: string; itemId?: string; quantity?: number; lang?: Lang };
-  if (value.type === "add" && value.itemId && getItem(value.itemId)) {
-    return { type: "add", itemId: value.itemId, quantity: Math.min(12, Math.max(1, Number(value.quantity) || 1)) };
-  }
-  if (value.type === "remove" && value.itemId && getItem(value.itemId)) return { type: "remove", itemId: value.itemId };
-  if (value.type === "openReview" || value.type === "openCart" || value.type === "openMenu" || value.type === "clearCart") {
-    return { type: value.type };
-  }
-  if ((value.type === "setLang" && value.lang === "tr") || value.lang === "en") return { type: "setLang", lang: value.lang };
-  return null;
 }
 
 export function Kiosk({ initialTable }: { initialTable: number }) {
@@ -49,14 +35,13 @@ export function Kiosk({ initialTable }: { initialTable: number }) {
   const [composer, setComposer] = useState(false);
   const [draft, setDraft] = useState("");
   const [sent, setSent] = useState<Order | null>(null);
+  const [kitchenOpen, setKitchenOpen] = useState(false);
+  const [orderError, setOrderError] = useState<string | null>(null);
   const linesRef = useRef(lines);
-  const langRef = useRef(lang);
-  const turnsRef = useRef(turns);
-  const offerRef = useRef<string[]>([]);
   const bridgeRef = useRef<{
     apply: (actions: WaiterAction[]) => void;
     addItem: (itemId: string, quantity: number, sizeId?: string, extraIds?: string[], note?: string) => string;
-    setQty: (itemId: string, quantity: number) => string;
+    setQty: (itemId: string, quantity: number, sizeId?: string, extraIds?: string[], note?: string) => string;
     submit: () => Promise<string>;
     highlight: (ids: string[]) => void;
     note: (text: string, role: "guest" | "garson") => void;
@@ -68,7 +53,6 @@ export function Kiosk({ initialTable }: { initialTable: number }) {
     highlight: () => undefined,
     note: () => undefined,
   });
-  const handlerRef = useRef<(text: string) => void>(() => undefined);
   const busyRef = useRef(false);
   const [spot, setSpot] = useState(0);
   const ui = copy[lang];
@@ -76,14 +60,8 @@ export function Kiosk({ initialTable }: { initialTable: number }) {
   useEffect(() => {
     linesRef.current = lines;
   }, [lines]);
-  useEffect(() => {
-    langRef.current = lang;
-  }, [lang]);
-  useEffect(() => {
-    turnsRef.current = turns;
-  }, [turns]);
 
-  const voice = useVoice(lang, (text) => handlerRef.current(text), {
+  const voice = useVoice(lang, {
     cart: () => {
       if (!linesRef.current.length) return "Cart is empty.";
       const sum = linesRef.current.reduce((acc, l) => acc + l.unitPrice * l.quantity, 0);
@@ -107,7 +85,13 @@ export function Kiosk({ initialTable }: { initialTable: number }) {
         );
       }
       if (action.op === "set_qty" && action.itemId && getItem(action.itemId)) {
-        return bridgeRef.current.setQty(action.itemId, Math.max(0, Math.min(12, action.quantity ?? 1)));
+        return bridgeRef.current.setQty(
+          action.itemId,
+          Math.max(0, Math.min(12, action.quantity ?? 1)),
+          action.sizeId,
+          action.extraIds,
+          action.note,
+        );
       }
       if (action.op === "remove" && action.itemId) {
         bridgeRef.current.apply([{ type: "remove", itemId: action.itemId }]);
@@ -183,7 +167,7 @@ export function Kiosk({ initialTable }: { initialTable: number }) {
     pushLine(itemId, quantity, sizeId, extraIds ?? [], note ?? "");
     return `Added ${quantity}x ${item.name.en}.`;
   };
-  bridgeRef.current.setQty = (itemId, quantity) => {
+  bridgeRef.current.setQty = (itemId, quantity, sizeId, extraIds, note) => {
     const item = getItem(itemId);
     if (!item) return "Item not found.";
     if (quantity <= 0) {
@@ -192,73 +176,34 @@ export function Kiosk({ initialTable }: { initialTable: number }) {
     }
     const exists = linesRef.current.some((l) => l.itemId === itemId);
     if (!exists) {
-      pushLine(itemId, quantity);
+      pushLine(itemId, quantity, sizeId, extraIds ?? [], note ?? "");
       return `Added ${quantity}x ${item.name.en}.`;
     }
-    setLines((current) => current.map((l) => (l.itemId === itemId ? { ...l, quantity } : l)));
+    setLines((current) =>
+      current.map((l) => {
+        if (l.itemId !== itemId) return l;
+        const nextSize = sizeId ? item.sizes?.find((s) => s.id === sizeId) : undefined;
+        const nextExtras = extraIds ? item.extras?.filter((e) => extraIds.includes(e.id)) ?? [] : undefined;
+        const resolvedSizeId = nextSize ? nextSize.id : l.sizeId;
+        const resolvedExtraIds = nextExtras ? nextExtras.map((e) => e.id) : l.extraIds;
+        return {
+          ...l,
+          quantity,
+          sizeId: resolvedSizeId,
+          sizeLabel: nextSize ? nextSize.label : l.sizeLabel,
+          extraIds: resolvedExtraIds,
+          extraLabels: nextExtras ? nextExtras.map((e) => e.label) : l.extraLabels,
+          note: note !== undefined ? note : l.note,
+          unitPrice: unitPrice(item, resolvedSizeId, resolvedExtraIds),
+        };
+      }),
+    );
     return `Updated ${item.name.en} quantity to ${quantity}.`;
   };
   bridgeRef.current.highlight = setHighlight;
   bridgeRef.current.note = (text, role) => {
     setTurns((current) => [...current, { id: `${Date.now()}-${role}`, role, text }]);
   };
-
-  handlerRef.current = (text: string) => {
-    void (async () => {
-      if (busyRef.current) return;
-      busyRef.current = true;
-      voice.setPhase("thinking");
-      const currentLang = langRef.current;
-      const local = interpret(text, { lang: currentLang, lines: linesRef.current, offerIds: offerRef.current });
-      let reply = local.reply;
-      let actions = local.actions;
-      try {
-        const response = await fetch("/api/chat", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            text,
-            lang: currentLang,
-            lines: linesRef.current,
-            history: turnsRef.current.slice(-8).map((turn) => ({
-              role: turn.role === "guest" ? "user" : "assistant",
-              content: turn.text,
-            })),
-          }),
-        });
-        const data = (await response.json()) as { configured?: boolean; say?: string; action?: unknown };
-        const remote = asAction(data.action);
-        if (data.configured && data.say) {
-          reply = data.say;
-          if (remote) actions = [remote];
-        }
-      } catch {
-        reply = local.reply;
-      }
-      apply(actions);
-      offerRef.current = local.offerIds ?? [];
-      setHighlight(local.highlightIds);
-      setTurns((current) => [
-        ...current,
-        { id: `${Date.now()}-g`, role: "guest", text },
-        { id: `${Date.now()}-a`, role: "garson", text: reply },
-      ]);
-      await voice.speak(reply);
-      busyRef.current = false;
-    })();
-  };
-
-  const spotItem = FEATURED[spot % FEATURED.length];
-  const total = lines.reduce((sum, line) => sum + line.unitPrice * line.quantity, 0);
-  const caption = voice.interim
-    ? voice.interim
-    : voice.phase === "listening"
-      ? ui.listening
-      : voice.phase === "thinking"
-        ? ui.thinking
-        : voice.phase === "speaking"
-          ? turns.at(-1)?.text ?? ui.speaking
-          : `${spotItem.name[lang]}. ${spotItem.description[lang]}`;
 
   bridgeRef.current.submit = async () => {
     const currentLines = linesRef.current;
@@ -274,14 +219,31 @@ export function Kiosk({ initialTable }: { initialTable: number }) {
       note: orderNote,
       lang,
     };
-    await syncOrder(order);
+    const res = await syncOrder(order);
+    if (!res.ok) {
+      setOrderError(res.error || "Order could not be saved.");
+      return `Error saving order: ${res.error || "save failed"}. Do NOT tell the guest it is confirmed; ask them to retry.`;
+    }
+    const savedOrder = res.order ?? order;
+    setOrderError(null);
     setLines([]);
     setOrderNote("");
     setReview(false);
     setOrderOpen(false);
-    setSent(order);
-    return `Order ${order.id} confirmed for table ${order.table}. Total: ${order.total} TRY.`;
+    setSent(savedOrder);
+    return `Order ${savedOrder.id} confirmed for table ${savedOrder.table}. Total: ${savedOrder.total} TRY.`;
   };
+
+  const spotItem = FEATURED[spot % FEATURED.length];
+  const total = lines.reduce((sum, line) => sum + line.unitPrice * line.quantity, 0);
+  const caption =
+    voice.phase === "listening"
+      ? ui.listening
+      : voice.phase === "thinking"
+        ? ui.thinking
+        : voice.phase === "speaking"
+          ? turns.at(-1)?.text ?? ui.speaking
+          : `${spotItem.name[lang]}. ${spotItem.description[lang]}`;
 
   const confirm = async () => {
     if (!lines.length || busyRef.current) return;
@@ -296,18 +258,24 @@ export function Kiosk({ initialTable }: { initialTable: number }) {
       note: orderNote,
       lang,
     };
-    await syncOrder(order);
+    const res = await syncOrder(order);
+    if (!res.ok) {
+      setOrderError(res.error || "Order could not be saved.");
+      busyRef.current = false;
+      return;
+    }
+    const savedOrder = res.order ?? order;
+    setOrderError(null);
     setLines([]);
     setOrderNote("");
     setReview(false);
     setOrderOpen(false);
-    setSent(order);
+    setSent(savedOrder);
     const reply =
       lang === "tr"
-        ? `Sipariş ${order.id} mutfağa iletildi. Masa ${table}. Afiyet olsun.`
-        : `Order ${order.id} is with the kitchen. Table ${table}. Enjoy.`;
+        ? `Sipariş ${savedOrder.id} mutfağa iletildi. Masa ${table}. Afiyet olsun.`
+        : `Order ${savedOrder.id} is with the kitchen. Table ${table}. Enjoy.`;
     setTurns((current) => [...current, { id: `${Date.now()}-a`, role: "garson", text: reply }]);
-    await voice.speak(reply);
     busyRef.current = false;
   };
 
@@ -399,9 +367,31 @@ export function Kiosk({ initialTable }: { initialTable: number }) {
       >
         {ui.type}
       </button>
-      <Link href="/kitchen" className="fixed bottom-6 right-4 z-30 text-xs tracking-[0.18em] text-[#f3f6fb]/45 uppercase">
+      <button
+        type="button"
+        onClick={() => setKitchenOpen(true)}
+        className="fixed bottom-6 right-4 z-30 text-xs tracking-[0.18em] text-[#f3f6fb]/45 uppercase"
+      >
         {ui.kitchen}
-      </Link>
+      </button>
+
+      {voice.error && (
+        <div className="fixed left-1/2 top-20 z-50 flex max-w-md -translate-x-1/2 items-center gap-3 rounded-full border border-red-400/40 bg-red-950/90 px-4 py-2 text-xs text-red-100 shadow-xl backdrop-blur">
+          <span>{voice.error}</span>
+          <button type="button" onClick={voice.clearError} className="underline">
+            {ui.close}
+          </button>
+        </div>
+      )}
+
+      {orderError && (
+        <div className="fixed bottom-24 left-1/2 z-50 flex -translate-x-1/2 items-center gap-3 rounded-full border border-red-400/40 bg-red-950/90 px-4 py-2 text-xs text-red-100 shadow-xl backdrop-blur">
+          <span>{orderError}</span>
+          <button type="button" onClick={() => void confirm()} className="rounded-full bg-[#d4af7a] px-3 py-1 font-semibold text-[#1a1208]">
+            {lang === "tr" ? "Tekrar dene" : "Retry"}
+          </button>
+        </div>
+      )}
 
       {composer && (
         <form
@@ -412,7 +402,7 @@ export function Kiosk({ initialTable }: { initialTable: number }) {
             if (!text) return;
             setDraft("");
             setComposer(false);
-            handlerRef.current(text);
+            voice.sendText(text);
           }}
         >
           <input
@@ -518,6 +508,11 @@ export function Kiosk({ initialTable }: { initialTable: number }) {
           setReview(false);
         }}
       />
+      {kitchenOpen && (
+        <div className="fixed inset-0 z-50 bg-[#07090f]/95 backdrop-blur-md">
+          <KitchenBoard onClose={() => setKitchenOpen(false)} />
+        </div>
+      )}
     </main>
   );
 }

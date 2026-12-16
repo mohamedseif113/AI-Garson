@@ -9,7 +9,7 @@ import { useEffect, useState } from "react";
 
 const FLOW: OrderStatus[] = ["pending", "preparing", "ready", "served"];
 
-export function KitchenBoard() {
+export function KitchenBoard({ onClose }: { onClose?: () => void }) {
   const [orders, setOrders] = useState<Order[]>([]);
   const [remote, setRemote] = useState<"local" | "connected" | "error">("local");
   const [filter, setFilter] = useState<OrderStatus | "active" | "history">("active");
@@ -57,9 +57,15 @@ export function KitchenBoard() {
         <p className="text-sm text-[#c7cfe0]">
           {remote === "connected" ? "Supabase bağlı" : remote === "error" ? "Veritabanı yanıt vermiyor, tablet kayıtları gösteriliyor" : "Bu tabletteki siparişler"}
         </p>
-        <Link href="/" className="rounded-full border border-[#d4af7a]/40 px-4 py-2 text-sm">
-          Garson
-        </Link>
+        {onClose ? (
+          <button type="button" onClick={onClose} className="rounded-full border border-[#d4af7a]/40 px-4 py-2 text-sm">
+            Garson
+          </button>
+        ) : (
+          <Link href="/" className="rounded-full border border-[#d4af7a]/40 px-4 py-2 text-sm">
+            Garson
+          </Link>
+        )}
       </header>
       <div className="flex gap-2 overflow-x-auto px-5 py-4">
         {(["active", "pending", "preparing", "ready", "served", "history"] as const).map((item) => (
