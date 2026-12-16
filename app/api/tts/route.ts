@@ -1,3 +1,4 @@
+import { rateLimit, requireKiosk } from "@/lib/apiGuard";
 import type { Lang } from "@/lib/types";
 import { NextResponse } from "next/server";
 
@@ -65,6 +66,11 @@ async function fetchFemaleFallbackTts(text: string, lang: Lang): Promise<ArrayBu
 }
 
 export async function POST(request: Request) {
+  const limited = rateLimit(request, "tts", 30, 60_000);
+  if (limited) return limited;
+  const auth = await requireKiosk(request);
+  if (auth) return auth;
+
   const body = (await request.json()) as { text?: string; lang?: Lang };
   const text = body.text?.trim();
   const lang: Lang = body.lang === "en" ? "en" : "tr";

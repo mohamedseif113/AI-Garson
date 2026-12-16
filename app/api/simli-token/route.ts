@@ -1,10 +1,16 @@
+import { rateLimit, requireKiosk } from "@/lib/apiGuard";
 import { NextResponse } from "next/server";
 
 export const dynamic = "force-dynamic";
 
 const DEFAULT_FACE_ID = "c65af549-9105-442a-92a3-dc6c89e34149";
 
-export async function POST() {
+export async function POST(request: Request) {
+  const limited = rateLimit(request, "simli-token", 15, 60_000);
+  if (limited) return limited;
+  const auth = await requireKiosk(request);
+  if (auth) return auth;
+
   const apiKey = process.env.SIMLI_API_KEY?.trim();
   const faceId = process.env.SIMLI_FACE_ID?.trim() || DEFAULT_FACE_ID;
   if (!apiKey) {

@@ -1,7 +1,14 @@
-import { avatarClear, avatarLive, avatarPush } from "./liveAvatar";
+import { avatarClear, avatarLive, avatarPush, setAvatarLevel } from "./liveAvatar";
 import type { Lang } from "./types";
 
-export type LiveAction = { op: "add" | "remove" | "clear"; itemId?: string; quantity?: number };
+export type LiveAction = {
+  op: "add" | "set_qty" | "remove" | "clear";
+  itemId?: string;
+  quantity?: number;
+  sizeId?: string;
+  extraIds?: string[];
+  note?: string;
+};
 
 export type LiveHandlers = {
   cart: () => string;
@@ -42,25 +49,20 @@ export async function openLiveTalk(opening: string, lang: Lang, handlers: LiveHa
 
   await new Promise((resolve) => window.setTimeout(resolve, 180));
   const stream = await navigator.mediaDevices.getUserMedia({
-    audio: { echoCancellation: true, noiseSuppression: true },
+    audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
   });
   const pc = new RTCPeerConnection();
   const audio = new Audio();
   audio.autoplay = true;
   let closed = false;
-  let idle: number | null = null;
+  let bargeInMuted = false;
+  let activeResponseId: string | null = null;
   const calls = new Set<string>();
-
-  const armIdle = () => {
-    if (idle) window.clearTimeout(idle);
-    idle = window.setTimeout(() => finish(true), 22000);
-  };
 
   let ready = false;
   let tapCtx: AudioContext | null = null;
   let tapNode: ScriptProcessorNode | null = null;
   const cleanup = () => {
-    if (idle) window.clearTimeout(idle);
     tapNode?.disconnect();
     tapNode = null;
     void tapCtx?.close();
@@ -68,6 +70,7 @@ export async function openLiveTalk(opening: string, lang: Lang, handlers: LiveHa
     stream.getTracks().forEach((track) => track.stop());
     audio.srcObject = null;
     pc.close();
+    setAvatarLevel(0);
     avatarClear();
   };
 
@@ -94,11 +97,19 @@ export async function openLiveTalk(opening: string, lang: Lang, handlers: LiveHa
         const silence = ctx.createGain();
         silence.gain.value = 0;
         processor.onaudioprocess = (e) => {
-          if (closed) return;
+          if (closed || bargeInMuted) {
+            setAvatarLevel(0);
+            return;
+          }
+          const input = e.inputBuffer.getChannelData(0);
+          let sum = 0;
+          for (let i = 0; i < input.length; i += 4) sum += input[i] * input[i];
+          const rms = Math.sqrt(sum / Math.max(1, Math.ceil(input.length / 4)));
+          setAvatarLevel(Math.min(1, Math.max(0, (rms - 0.008) / 0.12)));
+
           const live = avatarLive();
           audio.muted = live;
           if (!live) return;
-          const input = e.inputBuffer.getChannelData(0);
           avatarPush(floatToPcm16(input, ctx.sampleRate));
         };
         source.connect(processor);
@@ -125,12 +136,23 @@ export async function openLiveTalk(opening: string, lang: Lang, handlers: LiveHa
         op?: string;
         itemId?: string;
         quantity?: number;
+        sizeId?: string;
+        extraIds?: string[];
+        note?: string;
         itemIds?: string[];
         confirmed?: boolean;
       };
+      if (name === "get_cart") output = handlers.cart();
       if (name === "show_items") handlers.onHighlight((args.itemIds ?? []).filter((id) => typeof id === "string"));
-      if (name === "update_order" && (args.op === "add" || args.op === "remove" || args.op === "clear")) {
-        output = handlers.onAction({ op: args.op, itemId: args.itemId, quantity: args.quantity });
+      if (name === "update_order" && (args.op === "add" || args.op === "set_qty" || args.op === "remove" || args.op === "clear")) {
+        output = handlers.onAction({
+          op: args.op,
+          itemId: args.itemId,
+          quantity: args.quantity,
+          sizeId: args.sizeId,
+          extraIds: args.extraIds,
+          note: args.note,
+        });
         if (args.itemId) handlers.onHighlight([args.itemId]);
       }
       if (name === "submit_order") {
@@ -171,14 +193,25 @@ export async function openLiveTalk(opening: string, lang: Lang, handlers: LiveHa
       name?: string;
       arguments?: string;
       call_id?: string;
+      response?: { id?: string };
     };
     if (message.type === "input_audio_buffer.speech_started") {
-      if (idle) window.clearTimeout(idle);
+      bargeInMuted = true;
+      setAvatarLevel(0);
       avatarClear();
-      audio.muted = avatarLive();
+      audio.muted = true;
+      if (activeResponseId) {
+        send({ type: "response.cancel" });
+        activeResponseId = null;
+      }
       handlers.onPhase("listening");
     }
-    if (message.type === "response.created") handlers.onPhase("speaking");
+    if (message.type === "response.created") {
+      bargeInMuted = false;
+      activeResponseId = message.response?.id ?? "active";
+      audio.muted = avatarLive();
+      handlers.onPhase("speaking");
+    }
     if (message.type === "conversation.item.input_audio_transcription.completed" && message.transcript) {
       handlers.onHeard(message.transcript);
     }
@@ -186,9 +219,13 @@ export async function openLiveTalk(opening: string, lang: Lang, handlers: LiveHa
       handlers.onSaid(message.transcript);
     }
     if (message.type === "response.function_call_arguments.done" && message.call_id && message.name) {
+      handlers.onPhase("thinking");
       void answerTool(message.call_id, message.name, message.arguments ?? "");
     }
-    if (message.type === "response.done") armIdle();
+    if (message.type === "response.done") {
+      activeResponseId = null;
+      if (!bargeInMuted) handlers.onPhase("listening");
+    }
   });
 
   pc.onconnectionstatechange = () => {

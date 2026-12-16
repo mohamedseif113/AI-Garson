@@ -1,3 +1,5 @@
+import { rateLimit, requireKiosk, requireKitchen } from "@/lib/apiGuard";
+import { getItem, unitPrice } from "@/lib/menu";
 import type { Order, OrderStatus } from "@/lib/types";
 import { NextResponse } from "next/server";
 
@@ -26,7 +28,12 @@ function fromRow(row: { payload?: Order; status?: OrderStatus }): Order | null {
   return { ...row.payload, status: row.status ?? row.payload.status };
 }
 
-export async function GET() {
+export async function GET(request: Request) {
+  const limited = rateLimit(request, "orders-get", 60, 60_000);
+  if (limited) return limited;
+  const auth = await requireKitchen(request);
+  if (auth) return auth;
+
   const sb = supabase();
   if (!sb) return NextResponse.json({ configured: false, orders: [] });
 
@@ -45,12 +52,59 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  const order = (await request.json()) as Order;
-  const sb = supabase();
-  if (!sb) return NextResponse.json({ configured: false, saved: false });
-  if (!order?.id || !Array.isArray(order.lines)) {
-    return NextResponse.json({ configured: true, error: "invalid order" }, { status: 400 });
+  const limited = rateLimit(request, "orders-post", 20, 60_000);
+  if (limited) return limited;
+  const auth = await requireKiosk(request);
+  if (auth) return auth;
+
+  const raw = (await request.json().catch(() => null)) as Order | null;
+  if (!raw?.id || !Array.isArray(raw.lines) || raw.lines.length === 0) {
+    return NextResponse.json({ configured: Boolean(supabase()), saved: false, error: "invalid order" }, { status: 400 });
   }
+
+  const validatedLines = [];
+  for (const line of raw.lines) {
+    const item = getItem(line.itemId);
+    if (!item) {
+      return NextResponse.json(
+        { configured: Boolean(supabase()), saved: false, error: `unknown item: ${line.itemId}` },
+        { status: 400 },
+      );
+    }
+    const quantity = Math.min(12, Math.max(1, Math.floor(Number(line.quantity) || 1)));
+    const size = item.sizes?.find((s) => s.id === line.sizeId) ?? item.sizes?.[0];
+    const extraIds = Array.isArray(line.extraIds)
+      ? line.extraIds.filter((id) => item.extras?.some((e) => e.id === id))
+      : [];
+    const chosenExtras = item.extras?.filter((e) => extraIds.includes(e.id)) ?? [];
+    const price = unitPrice(item, size?.id, extraIds);
+    validatedLines.push({
+      ...line,
+      name: item.name,
+      image: item.image,
+      quantity,
+      sizeId: size?.id,
+      sizeLabel: size?.label,
+      extraIds,
+      extraLabels: chosenExtras.map((e) => e.label),
+      unitPrice: price,
+      note: typeof line.note === "string" ? line.note.slice(0, 200) : "",
+    });
+  }
+
+  const total = validatedLines.reduce((sum, l) => sum + l.unitPrice * l.quantity, 0);
+  const order: Order = {
+    ...raw,
+    table: Math.min(99, Math.max(1, Math.floor(Number(raw.table) || 1))),
+    lines: validatedLines,
+    total,
+    status: STATUSES.includes(raw.status) ? raw.status : "pending",
+    note: typeof raw.note === "string" ? raw.note.slice(0, 300) : "",
+    lang: raw.lang === "en" ? "en" : "tr",
+  };
+
+  const sb = supabase();
+  if (!sb) return NextResponse.json({ configured: false, saved: true, order });
 
   const response = await fetch(`${sb.url}/rest/v1/orders`, {
     method: "POST",
@@ -70,10 +124,15 @@ export async function POST(request: Request) {
       { status: 502 },
     );
   }
-  return NextResponse.json({ configured: true, saved: true });
+  return NextResponse.json({ configured: true, saved: true, order });
 }
 
 export async function PATCH(request: Request) {
+  const limited = rateLimit(request, "orders-patch", 30, 60_000);
+  if (limited) return limited;
+  const auth = await requireKitchen(request);
+  if (auth) return auth;
+
   const body = (await request.json()) as { id?: string; status?: OrderStatus };
   const sb = supabase();
   if (!sb) return NextResponse.json({ configured: false, saved: false });

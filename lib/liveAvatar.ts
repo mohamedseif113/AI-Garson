@@ -55,6 +55,19 @@ export function avatarClear() {
   controls?.clear();
 }
 
+const levelListeners = new Set<(level: number) => void>();
+
+export function setAvatarLevel(level: number) {
+  for (const listener of levelListeners) listener(level);
+}
+
+export function subscribeAvatarLevel(listener: (level: number) => void) {
+  levelListeners.add(listener);
+  return () => {
+    levelListeners.delete(listener);
+  };
+}
+
 export function avatarLive() {
   return status === "live";
 }

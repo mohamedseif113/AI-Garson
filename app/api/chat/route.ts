@@ -1,3 +1,4 @@
+import { rateLimit, requireKiosk } from "@/lib/apiGuard";
 import { MENU } from "@/lib/menu";
 import type { CartLine, Lang } from "@/lib/types";
 import { NextResponse } from "next/server";
@@ -12,6 +13,11 @@ type ChatBody = {
 };
 
 export async function POST(request: Request) {
+  const limited = rateLimit(request, "chat", 30, 60_000);
+  if (limited) return limited;
+  const auth = await requireKiosk(request);
+  if (auth) return auth;
+
   const key = process.env.OPENAI_API_KEY;
   if (!key) return NextResponse.json({ configured: false });
 

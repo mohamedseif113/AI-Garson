@@ -8,16 +8,25 @@ const TOOLS = [
   {
     type: "function",
     name: "update_order",
-    description: "Add, remove, or clear a dish when the guest has agreed. Use a menu id.",
+    description: "Add, set quantity, remove, or clear a dish when the guest agrees. Use a menu id.",
     parameters: {
       type: "object",
       properties: {
-        op: { type: "string", enum: ["add", "remove", "clear"] },
+        op: { type: "string", enum: ["add", "set_qty", "remove", "clear"] },
         itemId: { type: "string" },
         quantity: { type: "integer" },
+        sizeId: { type: "string" },
+        extraIds: { type: "array", items: { type: "string" } },
+        note: { type: "string" },
       },
       required: ["op"],
     },
+  },
+  {
+    type: "function",
+    name: "get_cart",
+    description: "Get the current cart items, quantities, options, and calculated total.",
+    parameters: { type: "object", properties: {}, required: [] },
   },
   {
     type: "function",
@@ -72,10 +81,10 @@ export async function POST(request: Request) {
   const notes = await houseNotes();
   const instructions = [
     "You are the waiter standing at the table at Konuma Gel Cafe. Speak like a person, in one or two short sentences.",
-    "The guest just called you. Answer in the language they are using, Turkish or English.",
+    "The guest may speak or interrupt you in Turkish or English at any time. Always reply naturally in the language they just used.",
     "If they only greet you or say they want something to eat, recommend one specific house dish, say what is in it, and offer a drink or a second dish that is on the menu. Ask before you add it.",
     "When they agree, call update_order. When you mention dishes, call show_items with their ids.",
-    "Before submitting, read back the order and total and ask for confirmation. Only call submit_order(confirmed: true) after explicit confirmation.",
+    "Before submitting, call get_cart, read back the order and total, and ask for confirmation. Only call submit_order(confirmed: true) after explicit confirmation so the kitchen starts preparing it.",
     "Never invent a dish, a price, an ingredient, or an offer. Use only the menu below.",
     "The guest can interrupt you. Stop and listen.",
     menuKnowledge(),
@@ -100,10 +109,10 @@ export async function POST(request: Request) {
         tool_choice: "auto",
         audio: {
           input: {
-            transcription: { model: "gpt-realtime-whisper", language: lang },
+            transcription: { model: "gpt-realtime-whisper" },
             turn_detection: {
               type: "semantic_vad",
-              eagerness: "medium",
+              eagerness: "high",
               create_response: true,
               interrupt_response: true,
             },

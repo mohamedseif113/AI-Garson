@@ -31,16 +31,40 @@ export function updateOrderStatus(id: string, status: OrderStatus) {
   return orders;
 }
 
-export async function syncOrder(order: Order) {
-  upsertOrder(order);
+export type SyncOrderResult = {
+  ok: boolean;
+  configured: boolean;
+  saved: boolean;
+  order?: Order;
+  error?: string;
+};
+
+export async function syncOrder(order: Order): Promise<SyncOrderResult> {
   try {
-    await fetch("/api/orders", {
+    const response = await fetch("/api/orders", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(order),
     });
+    const data = (await response.json().catch(() => ({}))) as {
+      configured?: boolean;
+      saved?: boolean;
+      order?: Order;
+      error?: string;
+    };
+    if (!response.ok || (data.configured && !data.saved)) {
+      return {
+        ok: false,
+        configured: Boolean(data.configured),
+        saved: false,
+        error: data.error || `Order save failed (${response.status}).`,
+      };
+    }
+    const finalOrder = data.order ?? order;
+    upsertOrder(finalOrder);
+    return { ok: true, configured: Boolean(data.configured), saved: Boolean(data.saved), order: finalOrder };
   } catch {
-    return { configured: false };
+    return { ok: false, configured: false, saved: false, error: "Network error while saving order." };
   }
 }
 

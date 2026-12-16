@@ -55,11 +55,15 @@ export function Kiosk({ initialTable }: { initialTable: number }) {
   const offerRef = useRef<string[]>([]);
   const bridgeRef = useRef<{
     apply: (actions: WaiterAction[]) => void;
+    addItem: (itemId: string, quantity: number, sizeId?: string, extraIds?: string[], note?: string) => string;
+    setQty: (itemId: string, quantity: number) => string;
     submit: () => Promise<string>;
     highlight: (ids: string[]) => void;
     note: (text: string, role: "guest" | "garson") => void;
   }>({
     apply: () => undefined,
+    addItem: () => "No change.",
+    setQty: () => "No change.",
     submit: async () => "No order.",
     highlight: () => undefined,
     note: () => undefined,
@@ -80,18 +84,36 @@ export function Kiosk({ initialTable }: { initialTable: number }) {
   }, [turns]);
 
   const voice = useVoice(lang, (text) => handlerRef.current(text), {
-    cart: () => linesRef.current.map((line) => `${line.quantity} ${line.name.tr}`).join(", ") || "empty",
+    cart: () => {
+      if (!linesRef.current.length) return "Cart is empty.";
+      const sum = linesRef.current.reduce((acc, l) => acc + l.unitPrice * l.quantity, 0);
+      const list = linesRef.current
+        .map((l) => `${l.quantity}x ${l.name.tr} / ${l.name.en} (${l.itemId}${l.sizeId ? `, size=${l.sizeId}` : ""}) @ ${l.unitPrice} TRY`)
+        .join("; ");
+      return `${list}. Total: ${sum} TRY.`;
+    },
     onAction: (action) => {
-      if (action.op === "clear") bridgeRef.current.apply([{ type: "clearCart" }]);
+      if (action.op === "clear") {
+        bridgeRef.current.apply([{ type: "clearCart" }]);
+        return "Order cleared.";
+      }
       if (action.op === "add" && action.itemId && getItem(action.itemId)) {
-        bridgeRef.current.apply([{ type: "add", itemId: action.itemId, quantity: Math.min(12, Math.max(1, action.quantity || 1)) }]);
-        return `Added ${action.quantity || 1} ${action.itemId}.`;
+        return bridgeRef.current.addItem(
+          action.itemId,
+          Math.min(12, Math.max(1, action.quantity || 1)),
+          action.sizeId,
+          action.extraIds,
+          action.note,
+        );
+      }
+      if (action.op === "set_qty" && action.itemId && getItem(action.itemId)) {
+        return bridgeRef.current.setQty(action.itemId, Math.max(0, Math.min(12, action.quantity ?? 1)));
       }
       if (action.op === "remove" && action.itemId) {
         bridgeRef.current.apply([{ type: "remove", itemId: action.itemId }]);
         return `Removed ${action.itemId}.`;
       }
-      return action.op === "clear" ? "Order cleared." : "No change.";
+      return "No change.";
     },
     onSubmitOrder: () => bridgeRef.current.submit(),
     onHighlight: (ids) => bridgeRef.current.highlight(ids),
@@ -155,6 +177,27 @@ export function Kiosk({ initialTable }: { initialTable: number }) {
   };
 
   bridgeRef.current.apply = apply;
+  bridgeRef.current.addItem = (itemId, quantity, sizeId, extraIds, note) => {
+    const item = getItem(itemId);
+    if (!item) return "Item not found.";
+    pushLine(itemId, quantity, sizeId, extraIds ?? [], note ?? "");
+    return `Added ${quantity}x ${item.name.en}.`;
+  };
+  bridgeRef.current.setQty = (itemId, quantity) => {
+    const item = getItem(itemId);
+    if (!item) return "Item not found.";
+    if (quantity <= 0) {
+      setLines((current) => current.filter((l) => l.itemId !== itemId));
+      return `Removed ${item.name.en}.`;
+    }
+    const exists = linesRef.current.some((l) => l.itemId === itemId);
+    if (!exists) {
+      pushLine(itemId, quantity);
+      return `Added ${quantity}x ${item.name.en}.`;
+    }
+    setLines((current) => current.map((l) => (l.itemId === itemId ? { ...l, quantity } : l)));
+    return `Updated ${item.name.en} quantity to ${quantity}.`;
+  };
   bridgeRef.current.highlight = setHighlight;
   bridgeRef.current.note = (text, role) => {
     setTurns((current) => [...current, { id: `${Date.now()}-${role}`, role, text }]);
@@ -214,7 +257,7 @@ export function Kiosk({ initialTable }: { initialTable: number }) {
       : voice.phase === "thinking"
         ? ui.thinking
         : voice.phase === "speaking"
-          ? ui.speaking
+          ? turns.at(-1)?.text ?? ui.speaking
           : `${spotItem.name[lang]}. ${spotItem.description[lang]}`;
 
   bridgeRef.current.submit = async () => {
@@ -294,6 +337,16 @@ export function Kiosk({ initialTable }: { initialTable: number }) {
             </button>
           ))}
         </div>
+        {turns.length > 0 && (
+          <div className="absolute bottom-14 left-3 z-20 max-w-[70%] space-y-1">
+            {turns.slice(-2).map((turn) => (
+              <p key={turn.id} className="rounded-2xl bg-black/45 px-3 py-2 text-sm backdrop-blur">
+                <span className="mr-2 text-[10px] uppercase tracking-[0.16em] text-[#d4af7a]">{turn.role === "guest" ? (lang === "tr" ? "Siz" : "You") : "Garson"}</span>
+                {turn.text}
+              </p>
+            ))}
+          </div>
+        )}
       </section>
 
       <section className="relative flex h-1/2 min-h-0 flex-col bg-[linear-gradient(160deg,#14161d_0%,#0a0c12_55%,#05070d_100%)]">
@@ -327,6 +380,16 @@ export function Kiosk({ initialTable }: { initialTable: number }) {
             />
           ))}
         </div>
+        {turns.length > 0 && (
+          <div className="absolute bottom-14 left-3 z-20 max-w-[70%] space-y-1">
+            {turns.slice(-2).map((turn) => (
+              <p key={turn.id} className="rounded-2xl bg-black/45 px-3 py-2 text-sm backdrop-blur">
+                <span className="mr-2 text-[10px] uppercase tracking-[0.16em] text-[#d4af7a]">{turn.role === "guest" ? (lang === "tr" ? "Siz" : "You") : "Garson"}</span>
+                {turn.text}
+              </p>
+            ))}
+          </div>
+        )}
       </section>
 
       <button

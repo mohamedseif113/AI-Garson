@@ -1,8 +1,14 @@
+import { rateLimit, requireKiosk } from "@/lib/apiGuard";
 import { NextResponse } from "next/server";
 
 export const dynamic = "force-dynamic";
 
 export async function POST(request: Request) {
+  const limited = rateLimit(request, "stt", 30, 60_000);
+  if (limited) return limited;
+  const auth = await requireKiosk(request);
+  if (auth) return auth;
+
   const key = process.env.OPENAI_API_KEY;
   if (!key) return NextResponse.json({ configured: false });
 

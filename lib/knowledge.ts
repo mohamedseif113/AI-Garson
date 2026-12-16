@@ -14,15 +14,19 @@ const PAIRINGS: Record<string, string> = {
 
 export function menuKnowledge() {
   const dishes = MENU.map((item) => {
-    const sizes = item.sizes?.map((choice) => choice.label.en).join(", ") ?? item.portion;
-    const extras = item.extras?.map((choice) => `${choice.label.en} (${money(choice.price ?? 0)})`).join(", ");
+    const sizes =
+      item.sizes?.map((choice) => `${choice.id} (${choice.label.en}${choice.priceDelta ? ` +${money(choice.priceDelta)}` : ""})`).join(", ") ??
+      item.portion;
+    const extras = item.extras
+      ?.map((choice) => `${choice.id} (${choice.label.en} +${money(choice.price ?? 0)})`)
+      .join(", ");
     const pair = PAIRINGS[item.id];
     const pairName = MENU.find((dish) => dish.id === pair)?.name.en;
     return [
       `${item.id}: ${item.name.tr} / ${item.name.en}`,
-      `price ${money(item.price)}, portion ${item.portion}, sizes ${sizes}`,
+      `price ${money(item.price)}, portion ${item.portion}, sizeIds: [${sizes}]`,
       `what it is: ${item.description.tr} / ${item.description.en}`,
-      extras ? `extras: ${extras}` : "",
+      extras ? `extraIds: [${extras}]` : "",
       pairName ? `goes with: ${pairName}` : "",
       item.featured ? "house favorite" : "",
     ]
