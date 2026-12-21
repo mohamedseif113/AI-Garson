@@ -100,10 +100,21 @@ export function Kiosk({ initialTable }: { initialTable: number }) {
       return "No change.";
     },
     onSubmitOrder: () => bridgeRef.current.submit(),
+    onOpenMenu: (cat) => {
+      const valid: Category[] = ["soups", "rice", "burgers", "gozleme", "pasta", "drinks"];
+      setMenuCategory(cat && valid.includes(cat as Category) ? (cat as Category) : "all");
+      setMenuOpen(true);
+    },
     onHighlight: (ids) => bridgeRef.current.highlight(ids),
     onHeard: (text) => bridgeRef.current.note(text, "guest"),
     onSaid: (text) => bridgeRef.current.note(text, "garson"),
   });
+
+  useEffect(() => {
+    if (!highlight.length) return;
+    const timer = window.setTimeout(() => setHighlight([]), 6000);
+    return () => window.clearTimeout(timer);
+  }, [highlight]);
 
   useEffect(() => {
     if (voice.phase === "listening" || voice.phase === "thinking" || voice.phase === "speaking") return;
@@ -141,8 +152,14 @@ export function Kiosk({ initialTable }: { initialTable: number }) {
 
   const apply = (actions: WaiterAction[]) => {
     for (const action of actions) {
-      if (action.type === "add") pushLine(action.itemId, action.quantity);
-      if (action.type === "remove") setLines((current) => current.filter((line) => line.itemId !== action.itemId));
+      if (action.type === "add") {
+        pushLine(action.itemId, action.quantity);
+        setMenuOpen(false);
+      }
+      if (action.type === "remove") {
+        setLines((current) => current.filter((line) => line.itemId !== action.itemId));
+        setMenuOpen(false);
+      }
       if (action.type === "clearCart") setLines([]);
       if (action.type === "openMenu") {
         setMenuOpen(true);
@@ -165,11 +182,13 @@ export function Kiosk({ initialTable }: { initialTable: number }) {
     const item = getItem(itemId);
     if (!item) return "Item not found.";
     pushLine(itemId, quantity, sizeId, extraIds ?? [], note ?? "");
+    setMenuOpen(false);
     return `Added ${quantity}x ${item.name.en}.`;
   };
   bridgeRef.current.setQty = (itemId, quantity, sizeId, extraIds, note) => {
     const item = getItem(itemId);
     if (!item) return "Item not found.";
+    setMenuOpen(false);
     if (quantity <= 0) {
       setLines((current) => current.filter((l) => l.itemId !== itemId));
       return `Removed ${item.name.en}.`;
@@ -236,14 +255,41 @@ export function Kiosk({ initialTable }: { initialTable: number }) {
 
   const spotItem = FEATURED[spot % FEATURED.length];
   const total = lines.reduce((sum, line) => sum + line.unitPrice * line.quantity, 0);
+  const sideDishes =
+    lines.length > 0
+      ? lines.map((line) => {
+          const item = getItem(line.itemId);
+          return {
+            key: line.lineId,
+            id: line.itemId,
+            name: line.name[lang],
+            image: line.image,
+            imagePosition: item?.imagePosition ?? "center",
+            meta: `${line.quantity}× ${money(line.unitPrice * line.quantity)}`,
+            sub: [line.sizeLabel?.[lang], ...line.extraLabels.map((e) => e[lang]), line.note].filter(Boolean).join(" · "),
+          };
+        })
+      : highlight
+          .map((id) => getItem(id))
+          .filter((item): item is NonNullable<typeof item> => Boolean(item))
+          .map((item) => ({
+            key: item.id,
+            id: item.id,
+            name: item.name[lang],
+            image: item.image,
+            imagePosition: item.imagePosition ?? "center",
+            meta: money(item.price),
+            sub: item.portion,
+          }));
+  const lastWaiter = [...turns].reverse().find((t) => t.role === "garson")?.text;
   const caption =
     voice.phase === "listening"
       ? ui.listening
       : voice.phase === "thinking"
         ? ui.thinking
         : voice.phase === "speaking"
-          ? turns.at(-1)?.text ?? ui.speaking
-          : `${spotItem.name[lang]}. ${spotItem.description[lang]}`;
+          ? lastWaiter ?? ui.speaking
+          : lastWaiter ?? ui.hours;
 
   const confirm = async () => {
     if (!lines.length || busyRef.current) return;
@@ -281,8 +327,8 @@ export function Kiosk({ initialTable }: { initialTable: number }) {
 
   return (
     <main className="flex h-dvh flex-col overflow-hidden bg-[#05070d] text-[#f3f6fb]">
-      <section className="relative h-1/2 min-h-0">
-        <AvatarStage state={voice.phase} caption={caption} />
+      <section className="relative h-1/2 min-h-0 overflow-hidden">
+        <AvatarStage state={voice.phase} caption={caption} shiftLeft={sideDishes.length > 0} />
         <div className="pointer-events-none absolute inset-x-24 top-3 z-10 text-center drop-shadow-[0_3px_18px_rgba(0,0,0,0.7)]">
           <p className="text-[10px] tracking-[0.28em] text-[#d4af7a]">CAFE & BRUNCH</p>
           <h1 className="font-display text-[clamp(22px,2.6vw,34px)] font-bold tracking-wide">{ui.brand}</h1>
@@ -305,13 +351,27 @@ export function Kiosk({ initialTable }: { initialTable: number }) {
             </button>
           ))}
         </div>
-        {turns.length > 0 && (
-          <div className="absolute bottom-14 left-3 z-20 max-w-[70%] space-y-1">
-            {turns.slice(-2).map((turn) => (
-              <p key={turn.id} className="rounded-2xl bg-black/45 px-3 py-2 text-sm backdrop-blur">
-                <span className="mr-2 text-[10px] uppercase tracking-[0.16em] text-[#d4af7a]">{turn.role === "guest" ? (lang === "tr" ? "Siz" : "You") : "Garson"}</span>
-                {turn.text}
-              </p>
+        {sideDishes.length > 0 && (
+          <div className="absolute right-3 top-16 bottom-12 z-20 flex w-[40%] max-w-[215px] flex-col gap-2 overflow-y-auto pr-0.5">
+            {sideDishes.map((dish) => (
+              <button
+                key={dish.key}
+                type="button"
+                onClick={() => setActiveId(dish.id)}
+                className="flex items-center gap-2 rounded-2xl border border-[#d4af7a]/45 bg-black/60 p-2 text-left shadow-lg backdrop-blur-md transition hover:border-[#d4af7a]"
+              >
+                <img
+                  src={dish.image}
+                  alt={dish.name}
+                  className="h-11 w-11 shrink-0 rounded-xl bg-[#2a2a2a] object-cover"
+                  style={{ objectPosition: dish.imagePosition }}
+                />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-xs font-semibold text-[#f8f1e5]">{dish.name}</span>
+                  <span className="block truncate text-[11px] font-bold text-[#d4af7a]">{dish.meta}</span>
+                  {dish.sub && <span className="block truncate text-[10px] text-[#c7cfe0]/80">{dish.sub}</span>}
+                </span>
+              </button>
             ))}
           </div>
         )}
@@ -323,9 +383,7 @@ export function Kiosk({ initialTable }: { initialTable: number }) {
             <button type="button" onClick={() => setMenuOpen(true)} className="min-h-12 rounded-full border border-[#d4af7a]/40 px-5 font-semibold">
               {ui.menu}
             </button>
-            <p className="mt-1 truncate text-[11px] text-[#f3f6fb]/55">
-              {ui.standby} · {ui.hours}
-            </p>
+            <p className="mt-1 truncate text-[11px] text-[#f3f6fb]/55">{ui.hours}</p>
           </div>
           <button
             type="button"
@@ -348,13 +406,27 @@ export function Kiosk({ initialTable }: { initialTable: number }) {
             />
           ))}
         </div>
-        {turns.length > 0 && (
-          <div className="absolute bottom-14 left-3 z-20 max-w-[70%] space-y-1">
-            {turns.slice(-2).map((turn) => (
-              <p key={turn.id} className="rounded-2xl bg-black/45 px-3 py-2 text-sm backdrop-blur">
-                <span className="mr-2 text-[10px] uppercase tracking-[0.16em] text-[#d4af7a]">{turn.role === "guest" ? (lang === "tr" ? "Siz" : "You") : "Garson"}</span>
-                {turn.text}
-              </p>
+        {sideDishes.length > 0 && (
+          <div className="absolute right-3 top-16 bottom-12 z-20 flex w-[40%] max-w-[215px] flex-col gap-2 overflow-y-auto pr-0.5">
+            {sideDishes.map((dish) => (
+              <button
+                key={dish.key}
+                type="button"
+                onClick={() => setActiveId(dish.id)}
+                className="flex items-center gap-2 rounded-2xl border border-[#d4af7a]/45 bg-black/60 p-2 text-left shadow-lg backdrop-blur-md transition hover:border-[#d4af7a]"
+              >
+                <img
+                  src={dish.image}
+                  alt={dish.name}
+                  className="h-11 w-11 shrink-0 rounded-xl bg-[#2a2a2a] object-cover"
+                  style={{ objectPosition: dish.imagePosition }}
+                />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-xs font-semibold text-[#f8f1e5]">{dish.name}</span>
+                  <span className="block truncate text-[11px] font-bold text-[#d4af7a]">{dish.meta}</span>
+                  {dish.sub && <span className="block truncate text-[10px] text-[#c7cfe0]/80">{dish.sub}</span>}
+                </span>
+              </button>
             ))}
           </div>
         )}
@@ -453,7 +525,12 @@ export function Kiosk({ initialTable }: { initialTable: number }) {
 
       {sent && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-6">
-          <div className="w-full max-w-md rounded-3xl border border-[#d4af7a]/30 bg-[#10131a] p-6 text-center">
+          <div className="w-full max-w-md rounded-3xl border border-[#d4af7a]/30 bg-[#10131a] p-6 text-center shadow-2xl">
+            <div className="mx-auto mb-3 flex h-16 w-16 items-center justify-center rounded-full border-2 border-emerald-400/70 bg-emerald-500/15 shadow-[0_0_28px_rgba(52,211,153,0.35)]">
+              <svg viewBox="0 0 24 24" className="h-9 w-9 text-emerald-400" fill="none" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M5 13l4 4L19 7" />
+              </svg>
+            </div>
             <p className="text-sm uppercase tracking-[0.2em] text-[#d4af7a]">{sent.id}</p>
             <h2 className="font-display mt-2 text-3xl">{ui.sentTitle}</h2>
             <p className="mt-3 text-[#c7cfe0]">{ui.sentBody}</p>
@@ -485,6 +562,7 @@ export function Kiosk({ initialTable }: { initialTable: number }) {
         onAdd={(itemId, quantity, sizeId, extraIds, note) => {
           pushLine(itemId, quantity, sizeId, extraIds, note);
           setActiveId(null);
+          setMenuOpen(false);
           setHighlight([itemId]);
         }}
       />

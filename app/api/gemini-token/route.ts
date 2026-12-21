@@ -43,6 +43,19 @@ const TOOLS: Tool[] = [
         },
       },
       {
+        name: "open_menu",
+        description: "Open the full visual menu on screen when the guest asks to see the menu or a category.",
+        parameters: {
+          type: Type.OBJECT,
+          properties: {
+            category: {
+              type: Type.STRING,
+              enum: ["all", "soups", "rice", "burgers", "gozleme", "pasta", "drinks"],
+            },
+          },
+        },
+      },
+      {
         name: "submit_order",
         description:
           "Submit the confirmed order to the kitchen ONLY after reading back the full order and total and receiving a clear verbal yes.",
@@ -77,10 +90,13 @@ export async function POST(request: Request) {
   const model = process.env.GEMINI_LIVE_MODEL?.trim() || "gemini-4-live";
 
   const instructions = [
-    `You are the warm, natural female waiter at Konuma Gel Cafe & Brunch in Bursa. Start in ${initialLang === "en" ? "English" : "Turkish"}.`,
+    `You are the warm, natural waiter at Konuma Gel Cafe & Brunch in Bursa. Start in ${initialLang === "en" ? "English" : "Turkish"}.`,
     "The guest may speak or interrupt you in Turkish, English, or Arabic at any time. Always reply naturally in the language they used.",
+    "At the start, only greet briefly and ask how you can help. NEVER recommend or mention any dish unless the guest asks for a recommendation.",
+    "Suggest a dish only when the guest asks what you recommend. After an item is added, you may offer one short pairing suggestion, and never insist if they say no.",
+    "Do not call show_items for dishes the guest has not asked about or ordered.",
     "Speak concisely in 1 to 2 natural sentences. Do not repeat the greeting after the first turn.",
-    "When they agree to an item, call update_order with valid itemId, sizeId, extraIds, quantity, and note from the menu. When mentioning dishes, call show_items.",
+    "When they agree to an item, call update_order with valid itemId, sizeId, extraIds, quantity, and note from the menu. When mentioning dishes they asked about, call show_items. When they ask to see the menu or all dishes, call open_menu.",
     "Before submitting, call get_cart, read back every item, option, quantity, and the exact total, and ask for a clear yes. Only call submit_order(confirmed: true) after a clear yes. Never say an order is confirmed if submit_order returns an error.",
     "Never invent dishes, ingredients, prices, or offers. Use only the menu below:",
     menuKnowledge(),

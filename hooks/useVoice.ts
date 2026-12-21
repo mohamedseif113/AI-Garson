@@ -8,6 +8,7 @@ export type VoiceSide = {
   cart: () => string;
   onAction: (action: LiveAction) => string;
   onSubmitOrder?: () => Promise<string>;
+  onOpenMenu?: (category?: string) => void;
   onHighlight: (ids: string[]) => void;
   onHeard: (text: string) => void;
   onSaid: (text: string) => void;
@@ -55,8 +56,8 @@ export function useVoice(lang: Lang, side: VoiceSide) {
       const hooks = sideRef.current;
       const greeting =
         langRef.current === "tr"
-          ? "Merhaba, masaya yeni oturdum. Beni kısaca karşılayıp bir yemek öner."
-          : "Hello, I just sat at the table. Greet me briefly and recommend one dish.";
+          ? "Merhaba, masaya yeni oturdum. Sadece kısaca selam ver ve nasıl yardımcı olabileceğini sor; yemek önerme."
+          : "Hello, I just sat at the table. Just greet me briefly and ask how you can help; do not suggest any dish.";
 
       const talk = await openLiveTalk(greeting, langRef.current, {
         cart: hooks.cart,
@@ -65,6 +66,7 @@ export function useVoice(lang: Lang, side: VoiceSide) {
         onSaid: hooks.onSaid,
         onAction: hooks.onAction,
         onSubmitOrder: hooks.onSubmitOrder,
+        onOpenMenu: hooks.onOpenMenu,
         onHighlight: hooks.onHighlight,
         onError: (reason) => setError(reason),
         onIdle: () => {

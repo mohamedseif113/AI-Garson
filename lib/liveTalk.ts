@@ -18,6 +18,7 @@ export type LiveHandlers = {
   onSaid: (text: string) => void;
   onAction: (action: LiveAction) => string;
   onSubmitOrder?: () => Promise<string>;
+  onOpenMenu?: (category?: string) => void;
   onHighlight: (ids: string[]) => void;
   onError?: (reason: string) => void;
   onIdle: () => void;
@@ -242,11 +243,15 @@ export async function openLiveTalk(opening: string, lang: Lang, handlers: LiveHa
           extraIds?: string[];
           note?: string;
           itemIds?: string[];
+          category?: string;
           confirmed?: boolean;
         };
         let result = "ok";
         if (fc.name === "get_cart") {
           result = handlers.cart();
+        } else if (fc.name === "open_menu") {
+          handlers.onOpenMenu?.(args.category);
+          result = "Full menu opened on screen.";
         } else if (fc.name === "show_items") {
           handlers.onHighlight((args.itemIds ?? []).filter((id) => typeof id === "string"));
         } else if (
