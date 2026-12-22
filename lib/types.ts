@@ -1,6 +1,6 @@
 export type Lang = "tr" | "en";
 
-export type Category = "soups" | "rice" | "burgers" | "gozleme" | "pasta" | "drinks";
+export type Category = string;
 
 export type VoiceState = "idle" | "standby" | "listening" | "thinking" | "speaking";
 
@@ -15,6 +15,12 @@ export type MenuChoice = {
   price?: number;
 };
 
+export type MenuCategory = {
+  id: string;
+  name: Localized;
+  sortOrder?: number;
+};
+
 export type MenuItem = {
   id: string;
   category: Category;
@@ -25,9 +31,17 @@ export type MenuItem = {
   image: string;
   imagePosition?: string;
   featured?: boolean;
+  pairingId?: string;
   aliases: string[];
   sizes?: MenuChoice[];
   extras?: MenuChoice[];
+};
+
+export type MenuData = {
+  categories: MenuCategory[];
+  items: MenuItem[];
+  source: "supabase" | "fallback";
+  warning?: string;
 };
 
 export type CartLine = {

@@ -1,7 +1,7 @@
 import { money } from "./format";
-import { categoryLabel } from "./i18n";
-import { getItem, MENU } from "./menu";
-import type { CartLine, Category, Lang, MenuItem } from "./types";
+import { getCategoryLabel } from "./i18n";
+import { FALLBACK_CATEGORIES, FALLBACK_MENU, getItem } from "./menu";
+import type { CartLine, Category, Lang, MenuCategory, MenuItem } from "./types";
 
 export type WaiterAction =
   | { type: "add"; itemId: string; quantity: number }
@@ -82,9 +82,9 @@ function aliases(item: MenuItem) {
   return [item.name.tr, item.name.en, ...item.aliases].map(fold).filter((name) => name.length > 2);
 }
 
-function orderedItems(text: string) {
+function orderedItems(text: string, items: MenuItem[]) {
   const hits: { item: MenuItem; index: number; length: number }[] = [];
-  for (const item of MENU) {
+  for (const item of items) {
     for (const name of aliases(item)) {
       const index = text.indexOf(name);
       if (index >= 0) hits.push({ item, index, length: name.length });
@@ -104,8 +104,13 @@ function orderedItems(text: string) {
     .map((hit) => ({ item: hit.item, quantity: quantityFrom(text.slice(Math.max(0, hit.start - 16), hit.start)) }));
 }
 
-function matchCategory(text: string): Category | undefined {
-  return (Object.entries(CATEGORY_WORDS) as [Category, string[]][]).find(([, words]) =>
+function matchCategory(text: string, categories: MenuCategory[]): Category | undefined {
+  for (const cat of categories) {
+    if (text.includes(fold(cat.name.tr)) || text.includes(fold(cat.name.en)) || text.includes(fold(cat.id))) {
+      return cat.id;
+    }
+  }
+  return (Object.entries(CATEGORY_WORDS) as [string, string[]][]).find(([, words]) =>
     words.some((word) => text.includes(word)),
   )?.[0];
 }
@@ -117,38 +122,20 @@ function cartReply(lines: CartLine[], lang: Lang) {
   return say(lang, `Şu an ${parts.join(", ")}. Toplam ${money(total)}.`, `Right now, ${parts.join(", ")}. The total is ${money(total)}.`);
 }
 
-const WITH: Record<string, string> = {
-  "daily-soup": "tea",
-  "butter-rice": "chicken-rice",
-  "chicken-rice": "tea",
-  "konuma-burger": "tea",
-  gozleme: "tea",
-  "chicken-pasta": "tea",
-  coffee: "gozleme",
-  tea: "gozleme",
-};
-
-function housePicks(lines: CartLine[]) {
-  const hour = new Date().getHours();
-  const pool =
-    hour < 12
-      ? ["daily-soup", "gozleme", "coffee"]
-      : hour < 17
-        ? ["chicken-rice", "konuma-burger", "tea"]
-        : hour < 22
-          ? ["chicken-pasta", "konuma-burger", "daily-soup"]
-          : ["konuma-burger", "coffee", "tea"];
+function housePicks(lines: CartLine[], items: MenuItem[]) {
+  const featured = items.filter((item) => item.featured);
+  const pool = (featured.length ? featured : items).map((i) => i.id);
   const inCart = new Set(lines.map((line) => line.itemId));
   const fresh = pool.filter((id) => !inCart.has(id));
   return (fresh.length ? fresh : pool).slice(0, 2);
 }
 
-function pitch(lang: Lang, lines: CartLine[]) {
-  const ids = housePicks(lines);
-  const items = ids.map((id) => getItem(id)).filter((item) => item != null);
-  if (!items.length) return { ids: [] as string[], text: say(lang, "Ne hazırlayayım?", "What shall I prepare?") };
-  if (items.length === 1) {
-    const item = items[0];
+function pitch(lang: Lang, lines: CartLine[], items: MenuItem[]) {
+  const ids = housePicks(lines, items);
+  const picked = ids.map((id) => getItem(id, items)).filter((item) => item != null);
+  if (!picked.length) return { ids: [] as string[], text: say(lang, "Ne hazırlayayım?", "What shall I prepare?") };
+  if (picked.length === 1) {
+    const item = picked[0];
     return {
       ids,
       text: say(
@@ -158,7 +145,7 @@ function pitch(lang: Lang, lines: CartLine[]) {
       ),
     };
   }
-  const [first, second] = items;
+  const [first, second] = picked;
   return {
     ids,
     text: say(
@@ -169,10 +156,13 @@ function pitch(lang: Lang, lines: CartLine[]) {
   };
 }
 
-function addedReply(picks: { item: MenuItem; quantity: number }[], lang: Lang, lines: CartLine[]) {
+function addedReply(picks: { item: MenuItem; quantity: number }[], lang: Lang, lines: CartLine[], items: MenuItem[]) {
   const parts = picks.map((pick) => `${pick.quantity} ${pick.item.name[lang]}`);
-  const pairId = picks.length === 1 ? WITH[picks[0].item.id] : undefined;
-  const pair = pairId && !lines.some((line) => line.itemId === pairId) && !picks.some((pick) => pick.item.id === pairId) ? getItem(pairId) : undefined;
+  const pairId = picks.length === 1 ? picks[0].item.pairingId : undefined;
+  const pair =
+    pairId && !lines.some((line) => line.itemId === pairId) && !picks.some((pick) => pick.item.id === pairId)
+      ? getItem(pairId, items)
+      : undefined;
   if (!pair) {
     return {
       reply: say(lang, `Ekledim: ${parts.join(", ")}. Başka bir şey ister misiniz?`, `I added ${parts.join(", ")}. Would you like anything else?`),
@@ -189,13 +179,18 @@ function addedReply(picks: { item: MenuItem; quantity: number }[], lang: Lang, l
   };
 }
 
-export function interpret(raw: string, ctx: { lang: Lang; lines: CartLine[]; offerIds?: string[] }): WaiterResult {
+export function interpret(
+  raw: string,
+  ctx: { lang: Lang; lines: CartLine[]; offerIds?: string[]; items?: MenuItem[]; categories?: MenuCategory[] },
+): WaiterResult {
+  const items = ctx.items ?? FALLBACK_MENU;
+  const categories = ctx.categories ?? FALLBACK_CATEGORIES;
   const spoken = detectLang(raw, ctx.lang);
   const text = fold(raw);
   const lang = spoken;
   const actions: WaiterAction[] = spoken === ctx.lang ? [] : [{ type: "setLang", lang: spoken }];
   if (!text || /^(garson|garsonum|waiter|hey)$/.test(text)) {
-    const idea = pitch(lang, ctx.lines);
+    const idea = pitch(lang, ctx.lines, items);
     return {
       reply: say(lang, `Buyurun, buradayım. ${idea.text}`, `Yes, I am here. ${idea.text}`),
       actions,
@@ -204,12 +199,12 @@ export function interpret(raw: string, ctx: { lang: Lang; lines: CartLine[]; off
     };
   }
 
-  const offered = (ctx.offerIds ?? []).map((id) => getItem(id)).filter((item) => item != null);
+  const offered = (ctx.offerIds ?? []).map((id) => getItem(id, items)).filter((item) => item != null);
   if (offered.length && /^(evet|olur|olsun|koy|koyun|tamam|aynen|yes|yeah|sure|please|add it)( lutfen| please)?$/.test(text)) {
     const both = /(ikis|both|hepsi|all of them)/.test(text);
     const picks = (both ? offered : offered.slice(0, 1)).filter((item) => !ctx.lines.some((line) => line.itemId === item.id));
     if (picks.length) {
-      const added = addedReply(picks.map((item) => ({ item, quantity: 1 })), lang, ctx.lines);
+      const added = addedReply(picks.map((item) => ({ item, quantity: 1 })), lang, ctx.lines, items);
       return {
         reply: added.reply,
         actions: [...actions, ...picks.map((item) => ({ type: "add" as const, itemId: item.id, quantity: 1 }))],
@@ -238,14 +233,14 @@ export function interpret(raw: string, ctx: { lang: Lang; lines: CartLine[]; off
     return { reply: cartReply(ctx.lines, lang), actions: [...actions, { type: "openCart" }], highlightIds: [] };
   }
 
-  if (/(oner|tavsiye|recommend|suggest|ne yiyeyim|ne onerirsin|aciktim|karnim|karar ver|hungry|surprise me|bir sey)/.test(text) && orderedItems(text).length === 0) {
-    const idea = pitch(lang, ctx.lines);
+  if (/(oner|tavsiye|recommend|suggest|ne yiyeyim|ne onerirsin|aciktim|karnim|karar ver|hungry|surprise me|bir sey)/.test(text) && orderedItems(text, items).length === 0) {
+    const idea = pitch(lang, ctx.lines, items);
     return { reply: idea.text, actions, highlightIds: idea.ids, offerIds: idea.ids };
   }
 
   const question = /(nedir|nasil|what is|tell me|acikla)/.test(text);
   const remove = /(\bcikar\b|\bkaldir\b|\bsil\b|\bremove\b|\bwithout\b)/.test(text);
-  const picks = orderedItems(text);
+  const picks = orderedItems(text, items);
 
   if (remove && picks.length === 1) {
     const item = picks[0].item;
@@ -269,7 +264,7 @@ export function interpret(raw: string, ctx: { lang: Lang; lines: CartLine[]; off
   }
 
   if (picks.length > 0 && !question) {
-    const added = addedReply(picks, lang, ctx.lines);
+    const added = addedReply(picks, lang, ctx.lines, items);
     return {
       reply: added.reply,
       actions: [...actions, ...picks.map((pick) => ({ type: "add" as const, itemId: pick.item.id, quantity: pick.quantity }))],
@@ -278,22 +273,22 @@ export function interpret(raw: string, ctx: { lang: Lang; lines: CartLine[]; off
     };
   }
 
-  const category = matchCategory(text);
+  const category = matchCategory(text, categories);
   if (category || /(menu|yemekler|neler var|what do you have|show the menu)/.test(text)) {
     if (category) {
-      const list = MENU.filter((item) => item.category === category).map((item) => item.name[lang]).join(", ");
+      const list = items.filter((item) => item.category === category).map((item) => item.name[lang]).join(", ");
       return {
-        reply: say(lang, `${categoryLabel[category].tr}: ${list}.`, `${categoryLabel[category].en}: ${list}.`),
+        reply: say(lang, `${getCategoryLabel(category, lang, categories)}: ${list}.`, `${getCategoryLabel(category, lang, categories)}: ${list}.`),
         actions: [...actions, { type: "openMenu", category }],
-        highlightIds: MENU.filter((item) => item.category === category).map((item) => item.id),
+        highlightIds: items.filter((item) => item.category === category).map((item) => item.id),
       };
     }
-    const idea = pitch(lang, ctx.lines);
+    const idea = pitch(lang, ctx.lines, items);
     return {
       reply: say(
         lang,
-        `Menümüz sıcak çorba, pilav, burger, gözleme, makarna, kahve ve çay. ${idea.text}`,
-        `We have soup, rice, a burger, gozleme, pasta, coffee, and tea. ${idea.text}`,
+        `Menümüzde 12 kategori var. ${idea.text}`,
+        `We have 12 categories on the menu. ${idea.text}`,
       ),
       actions: [...actions, { type: "openMenu" }],
       highlightIds: idea.ids,
@@ -302,7 +297,7 @@ export function interpret(raw: string, ctx: { lang: Lang; lines: CartLine[]; off
   }
 
   if (/(merhaba|selam|hello|\bhi\b|hey|iyi aksamlar|good evening)/.test(text)) {
-    const idea = pitch(lang, ctx.lines);
+    const idea = pitch(lang, ctx.lines, items);
     return {
       reply: say(lang, `Hoş geldiniz. ${idea.text}`, `Welcome. ${idea.text}`),
       actions,
@@ -327,7 +322,7 @@ export function interpret(raw: string, ctx: { lang: Lang; lines: CartLine[]; off
     };
   }
 
-  const idea = pitch(lang, ctx.lines);
+  const idea = pitch(lang, ctx.lines, items);
   return {
     reply: say(
       lang,

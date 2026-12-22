@@ -1,5 +1,6 @@
 import { rateLimit, requireKiosk, requireKitchen } from "@/lib/apiGuard";
 import { getItem, unitPrice } from "@/lib/menu";
+import { getMenuFromDb } from "@/lib/menuServer";
 import type { Order, OrderStatus } from "@/lib/types";
 import { NextResponse } from "next/server";
 
@@ -62,9 +63,10 @@ export async function POST(request: Request) {
     return NextResponse.json({ configured: Boolean(supabase()), saved: false, error: "invalid order" }, { status: 400 });
   }
 
+  const menuData = await getMenuFromDb();
   const validatedLines = [];
   for (const line of raw.lines) {
-    const item = getItem(line.itemId);
+    const item = getItem(line.itemId, menuData.items);
     if (!item) {
       return NextResponse.json(
         { configured: Boolean(supabase()), saved: false, error: `unknown item: ${line.itemId}` },

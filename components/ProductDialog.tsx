@@ -2,23 +2,25 @@
 
 import { money } from "@/lib/format";
 import { copy } from "@/lib/i18n";
-import { getItem, unitPrice } from "@/lib/menu";
-import type { Lang } from "@/lib/types";
+import { FALLBACK_MENU, getItem, unitPrice } from "@/lib/menu";
+import type { Lang, MenuItem } from "@/lib/types";
 import { AnimatePresence, motion } from "framer-motion";
 import { useEffect, useState } from "react";
 
 export function ProductDialog({
   itemId,
+  items = FALLBACK_MENU,
   lang,
   onClose,
   onAdd,
 }: {
   itemId: string | null;
+  items?: MenuItem[];
   lang: Lang;
   onClose: () => void;
   onAdd: (itemId: string, quantity: number, sizeId: string | undefined, extraIds: string[], note: string) => void;
 }) {
-  const item = itemId ? getItem(itemId) : undefined;
+  const item = itemId ? getItem(itemId, items) : undefined;
   const ui = copy[lang];
   const [sizeId, setSizeId] = useState<string | undefined>(item?.sizes?.[0]?.id);
   const [extras, setExtras] = useState<string[]>([]);
@@ -44,12 +46,14 @@ export function ProductDialog({
             animate={{ y: 0, opacity: 1 }}
             exit={{ y: 40, opacity: 0 }}
           >
-            <img
-              src={item.image}
-              alt={item.name[lang]}
-              className="block h-52 w-full bg-[#2a2a2a] object-cover md:h-64"
-              style={{ objectPosition: item.imagePosition ?? "center" }}
-            />
+            {item.image && (
+              <img
+                src={item.image}
+                alt={item.name[lang]}
+                className="block h-52 w-full bg-[#2a2a2a] object-cover md:h-64"
+                style={{ objectPosition: item.imagePosition ?? "center" }}
+              />
+            )}
             <div className="space-y-5 p-5 md:p-7">
               <div className="flex items-start justify-between gap-4">
                 <div>

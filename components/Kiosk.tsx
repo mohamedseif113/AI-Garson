@@ -9,9 +9,9 @@ import { ProductRail } from "@/components/ProductRail";
 import { useVoice } from "@/hooks/useVoice";
 import { money } from "@/lib/format";
 import { copy } from "@/lib/i18n";
-import { FEATURED, getItem, unitPrice } from "@/lib/menu";
+import { FALLBACK_CATEGORIES, FALLBACK_MENU, getItem, unitPrice } from "@/lib/menu";
 import { syncOrder } from "@/lib/orders";
-import type { CartLine, Category, ChatTurn, Lang, Order } from "@/lib/types";
+import type { CartLine, Category, ChatTurn, Lang, MenuCategory, MenuData, MenuItem, Order } from "@/lib/types";
 import type { WaiterAction } from "@/lib/waiter";
 import { useEffect, useRef, useState } from "react";
 
@@ -32,12 +32,17 @@ export function Kiosk({ initialTable }: { initialTable: number }) {
   const [orderNote, setOrderNote] = useState("");
   const [highlight, setHighlight] = useState<string[]>([]);
   const [tablesOpen, setTablesOpen] = useState(false);
+  const [categories, setCategories] = useState<MenuCategory[]>(FALLBACK_CATEGORIES);
+  const [menuItems, setMenuItems] = useState<MenuItem[]>(FALLBACK_MENU);
+  const [menuWarning, setMenuWarning] = useState<string | null>(null);
   const [composer, setComposer] = useState(false);
   const [draft, setDraft] = useState("");
   const [sent, setSent] = useState<Order | null>(null);
   const [kitchenOpen, setKitchenOpen] = useState(false);
   const [orderError, setOrderError] = useState<string | null>(null);
   const linesRef = useRef(lines);
+  const menuItemsRef = useRef(menuItems);
+  const categoriesRef = useRef(categories);
   const bridgeRef = useRef<{
     apply: (actions: WaiterAction[]) => void;
     addItem: (itemId: string, quantity: number, sizeId?: string, extraIds?: string[], note?: string) => string;
@@ -60,6 +65,28 @@ export function Kiosk({ initialTable }: { initialTable: number }) {
   useEffect(() => {
     linesRef.current = lines;
   }, [lines]);
+  useEffect(() => {
+    menuItemsRef.current = menuItems;
+  }, [menuItems]);
+  useEffect(() => {
+    categoriesRef.current = categories;
+  }, [categories]);
+
+  useEffect(() => {
+    void (async () => {
+      try {
+        await fetch("/api/session", { method: "POST" }).catch(() => undefined);
+        const res = await fetch("/api/menu", { cache: "no-store" });
+        if (!res.ok) return;
+        const data = (await res.json()) as MenuData;
+        if (Array.isArray(data.categories) && data.categories.length) setCategories(data.categories);
+        if (Array.isArray(data.items) && data.items.length) setMenuItems(data.items);
+        setMenuWarning(data.source === "fallback" ? (data.warning ?? "Fallback menu active") : null);
+      } catch {
+        setMenuWarning("Could not load remote menu; using fallback.");
+      }
+    })();
+  }, []);
 
   const voice = useVoice(lang, {
     cart: () => {
@@ -75,7 +102,7 @@ export function Kiosk({ initialTable }: { initialTable: number }) {
         bridgeRef.current.apply([{ type: "clearCart" }]);
         return "Order cleared.";
       }
-      if (action.op === "add" && action.itemId && getItem(action.itemId)) {
+      if (action.op === "add" && action.itemId && getItem(action.itemId, menuItemsRef.current)) {
         return bridgeRef.current.addItem(
           action.itemId,
           Math.min(12, Math.max(1, action.quantity || 1)),
@@ -84,7 +111,7 @@ export function Kiosk({ initialTable }: { initialTable: number }) {
           action.note,
         );
       }
-      if (action.op === "set_qty" && action.itemId && getItem(action.itemId)) {
+      if (action.op === "set_qty" && action.itemId && getItem(action.itemId, menuItemsRef.current)) {
         return bridgeRef.current.setQty(
           action.itemId,
           Math.max(0, Math.min(12, action.quantity ?? 1)),
@@ -101,8 +128,12 @@ export function Kiosk({ initialTable }: { initialTable: number }) {
     },
     onSubmitOrder: () => bridgeRef.current.submit(),
     onOpenMenu: (cat) => {
-      const valid: Category[] = ["soups", "rice", "burgers", "gozleme", "pasta", "drinks"];
-      setMenuCategory(cat && valid.includes(cat as Category) ? (cat as Category) : "all");
+      if (!cat || cat === "all") {
+        setMenuCategory("all");
+      } else {
+        const valid = categoriesRef.current.some((c) => c.id === cat);
+        setMenuCategory(valid ? cat : "all");
+      }
       setMenuOpen(true);
     },
     onHighlight: (ids) => bridgeRef.current.highlight(ids),
@@ -116,14 +147,17 @@ export function Kiosk({ initialTable }: { initialTable: number }) {
     return () => window.clearTimeout(timer);
   }, [highlight]);
 
+  const featuredItems = menuItems.filter((item) => item.featured);
+  const spotlightPool = featuredItems.length ? featuredItems : menuItems;
+
   useEffect(() => {
     if (voice.phase === "listening" || voice.phase === "thinking" || voice.phase === "speaking") return;
-    const timer = window.setInterval(() => setSpot((current) => (current + 1) % FEATURED.length), 9000);
+    const timer = window.setInterval(() => setSpot((current) => (current + 1) % spotlightPool.length), 9000);
     return () => window.clearInterval(timer);
-  }, [voice.phase]);
+  }, [voice.phase, spotlightPool.length]);
 
   const pushLine = (itemId: string, quantity: number, sizeId?: string, extraIds: string[] = [], note = "") => {
-    const item = getItem(itemId);
+    const item = getItem(itemId, menuItemsRef.current);
     if (!item) return;
     const size = item.sizes?.find((choice) => choice.id === sizeId) ?? item.sizes?.[0];
     const chosen = item.extras?.filter((choice) => extraIds.includes(choice.id)) ?? [];
@@ -179,14 +213,14 @@ export function Kiosk({ initialTable }: { initialTable: number }) {
 
   bridgeRef.current.apply = apply;
   bridgeRef.current.addItem = (itemId, quantity, sizeId, extraIds, note) => {
-    const item = getItem(itemId);
+    const item = getItem(itemId, menuItemsRef.current);
     if (!item) return "Item not found.";
     pushLine(itemId, quantity, sizeId, extraIds ?? [], note ?? "");
     setMenuOpen(false);
     return `Added ${quantity}x ${item.name.en}.`;
   };
   bridgeRef.current.setQty = (itemId, quantity, sizeId, extraIds, note) => {
-    const item = getItem(itemId);
+    const item = getItem(itemId, menuItemsRef.current);
     if (!item) return "Item not found.";
     setMenuOpen(false);
     if (quantity <= 0) {
@@ -253,12 +287,12 @@ export function Kiosk({ initialTable }: { initialTable: number }) {
     return `Order ${savedOrder.id} confirmed for table ${savedOrder.table}. Total: ${savedOrder.total} TRY.`;
   };
 
-  const spotItem = FEATURED[spot % FEATURED.length];
+  const spotItem = spotlightPool[spot % spotlightPool.length];
   const total = lines.reduce((sum, line) => sum + line.unitPrice * line.quantity, 0);
   const sideDishes =
     lines.length > 0
       ? lines.map((line) => {
-          const item = getItem(line.itemId);
+          const item = getItem(line.itemId, menuItems);
           return {
             key: line.lineId,
             id: line.itemId,
@@ -270,7 +304,7 @@ export function Kiosk({ initialTable }: { initialTable: number }) {
           };
         })
       : highlight
-          .map((id) => getItem(id))
+          .map((id) => getItem(id, menuItems))
           .filter((item): item is NonNullable<typeof item> => Boolean(item))
           .map((item) => ({
             key: item.id,
@@ -360,12 +394,18 @@ export function Kiosk({ initialTable }: { initialTable: number }) {
                 onClick={() => setActiveId(dish.id)}
                 className="flex items-center gap-2 rounded-2xl border border-[#d4af7a]/45 bg-black/60 p-2 text-left shadow-lg backdrop-blur-md transition hover:border-[#d4af7a]"
               >
-                <img
-                  src={dish.image}
-                  alt={dish.name}
-                  className="h-11 w-11 shrink-0 rounded-xl bg-[#2a2a2a] object-cover"
-                  style={{ objectPosition: dish.imagePosition }}
-                />
+                {dish.image ? (
+                  <img
+                    src={dish.image}
+                    alt={dish.name}
+                    className="h-11 w-11 shrink-0 rounded-xl bg-[#2a2a2a] object-cover"
+                    style={{ objectPosition: dish.imagePosition }}
+                  />
+                ) : (
+                  <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#1d2230] text-xs font-bold text-[#d4af7a]">
+                    {dish.name.slice(0, 2).toUpperCase()}
+                  </span>
+                )}
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-xs font-semibold text-[#f8f1e5]">{dish.name}</span>
                   <span className="block truncate text-[11px] font-bold text-[#d4af7a]">{dish.meta}</span>
@@ -396,7 +436,7 @@ export function Kiosk({ initialTable }: { initialTable: number }) {
             {lines.length ? `${ui.order} · ${lines.reduce((sum, line) => sum + line.quantity, 0)} · ${money(total)}` : ui.emptyOrder}
           </button>
         </div>
-        <ProductRail items={FEATURED} lang={lang} highlight={highlight.length ? highlight : [spotItem.id]} onOpen={setActiveId} />
+        <ProductRail items={spotlightPool} lang={lang} highlight={highlight.length ? highlight : [spotItem.id]} onOpen={setActiveId} />
         <div className="pointer-events-none absolute bottom-5 left-1/2 flex -translate-x-1/2 items-end gap-1">
           {Array.from({ length: 12 }).map((_, index) => (
             <span
@@ -415,12 +455,18 @@ export function Kiosk({ initialTable }: { initialTable: number }) {
                 onClick={() => setActiveId(dish.id)}
                 className="flex items-center gap-2 rounded-2xl border border-[#d4af7a]/45 bg-black/60 p-2 text-left shadow-lg backdrop-blur-md transition hover:border-[#d4af7a]"
               >
-                <img
-                  src={dish.image}
-                  alt={dish.name}
-                  className="h-11 w-11 shrink-0 rounded-xl bg-[#2a2a2a] object-cover"
-                  style={{ objectPosition: dish.imagePosition }}
-                />
+                {dish.image ? (
+                  <img
+                    src={dish.image}
+                    alt={dish.name}
+                    className="h-11 w-11 shrink-0 rounded-xl bg-[#2a2a2a] object-cover"
+                    style={{ objectPosition: dish.imagePosition }}
+                  />
+                ) : (
+                  <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#1d2230] text-xs font-bold text-[#d4af7a]">
+                    {dish.name.slice(0, 2).toUpperCase()}
+                  </span>
+                )}
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-xs font-semibold text-[#f8f1e5]">{dish.name}</span>
                   <span className="block truncate text-[11px] font-bold text-[#d4af7a]">{dish.meta}</span>
@@ -548,6 +594,8 @@ export function Kiosk({ initialTable }: { initialTable: number }) {
         open={menuOpen}
         lang={lang}
         category={menuCategory}
+        categories={categories}
+        items={menuItems}
         onCategory={setMenuCategory}
         onOpen={(id) => {
           setMenuOpen(false);
@@ -557,6 +605,7 @@ export function Kiosk({ initialTable }: { initialTable: number }) {
       />
       <ProductDialog
         itemId={activeId}
+        items={menuItems}
         lang={lang}
         onClose={() => setActiveId(null)}
         onAdd={(itemId, quantity, sizeId, extraIds, note) => {
@@ -588,7 +637,7 @@ export function Kiosk({ initialTable }: { initialTable: number }) {
       />
       {kitchenOpen && (
         <div className="fixed inset-0 z-50 bg-[#07090f]/95 backdrop-blur-md">
-          <KitchenBoard onClose={() => setKitchenOpen(false)} />
+          <KitchenBoard onClose={() => setKitchenOpen(false)} menuWarning={menuWarning} />
         </div>
       )}
     </main>

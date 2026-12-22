@@ -9,7 +9,7 @@ import { useEffect, useState } from "react";
 
 const FLOW: OrderStatus[] = ["pending", "preparing", "ready", "served"];
 
-export function KitchenBoard({ onClose }: { onClose?: () => void }) {
+export function KitchenBoard({ onClose, menuWarning }: { onClose?: () => void; menuWarning?: string | null }) {
   const [orders, setOrders] = useState<Order[]>([]);
   const [remote, setRemote] = useState<"local" | "connected" | "error">("local");
   const [filter, setFilter] = useState<OrderStatus | "active" | "history">("active");
@@ -54,9 +54,16 @@ export function KitchenBoard({ onClose }: { onClose?: () => void }) {
           <p className="text-xs uppercase tracking-[0.22em] text-[#d4af7a]">Konuma Gel</p>
           <h1 className="font-display text-3xl">Mutfak</h1>
         </div>
-        <p className="text-sm text-[#c7cfe0]">
-          {remote === "connected" ? "Supabase bağlı" : remote === "error" ? "Veritabanı yanıt vermiyor, tablet kayıtları gösteriliyor" : "Bu tabletteki siparişler"}
-        </p>
+        <div className="text-right">
+          <p className="text-sm text-[#c7cfe0]">
+            {remote === "connected" ? "Supabase bağlı" : remote === "error" ? "Veritabanı yanıt vermiyor, tablet kayıtları gösteriliyor" : "Bu tabletteki siparişler"}
+          </p>
+          {menuWarning && (
+            <p className="mt-0.5 text-xs text-amber-300/90">
+              Menü yedeği aktif ({menuWarning})
+            </p>
+          )}
+        </div>
         {onClose ? (
           <button type="button" onClick={onClose} className="rounded-full border border-[#d4af7a]/40 px-4 py-2 text-sm">
             Garson

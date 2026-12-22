@@ -54,7 +54,13 @@ export function OrderSheet({
             {lines.length === 0 && <p className="text-[#c7cfe0]">{ui.cartEmpty}</p>}
             {lines.map((line) => (
               <div key={line.lineId} className="flex gap-3 rounded-2xl border border-white/10 bg-white/[0.03] p-3">
-                <img src={line.image} alt="" className="h-16 w-16 rounded-xl object-cover" />
+                {line.image ? (
+                  <img src={line.image} alt={line.name[lang]} className="h-16 w-16 shrink-0 rounded-xl bg-[#2a2a2a] object-cover" />
+                ) : (
+                  <span className="flex h-16 w-16 shrink-0 items-center justify-center rounded-xl bg-[#1d2230] text-sm font-bold text-[#d4af7a]">
+                    {line.name[lang].slice(0, 2).toUpperCase()}
+                  </span>
+                )}
                 <div className="min-w-0 flex-1">
                   <p className="font-display text-lg">{line.name[lang]}</p>
                   <p className="text-sm text-[#c7cfe0]">

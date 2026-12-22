@@ -1,4 +1,5 @@
-import type { Category, Lang, OrderStatus } from "./types";
+import { FALLBACK_CATEGORIES } from "./menu";
+import type { Category, Lang, MenuCategory, OrderStatus } from "./types";
 
 export const copy = {
   tr: {
@@ -89,14 +90,13 @@ export const copy = {
   },
 } as const;
 
-export const categoryLabel: Record<Category, Record<Lang, string>> = {
-  soups: { tr: "Çorbalar", en: "Soups" },
-  rice: { tr: "Pilavlar", en: "Rice" },
-  burgers: { tr: "Burger", en: "Burgers" },
-  gozleme: { tr: "Gözleme", en: "Gozleme" },
-  pasta: { tr: "Makarna", en: "Pasta" },
-  drinks: { tr: "Kahve ve Çay", en: "Coffee and Tea" },
-};
+export const categoryLabel: Record<string, Record<Lang, string>> = Object.fromEntries(
+  FALLBACK_CATEGORIES.map((cat) => [cat.id, cat.name]),
+);
+
+export function getCategoryLabel(id: Category, lang: Lang, list: MenuCategory[] = FALLBACK_CATEGORIES) {
+  return list.find((c) => c.id === id)?.name[lang] ?? categoryLabel[id]?.[lang] ?? id;
+}
 
 export const statusLabel: Record<OrderStatus, Record<Lang, string>> = {
   pending: { tr: "Bekliyor", en: "Pending" },
@@ -105,4 +105,4 @@ export const statusLabel: Record<OrderStatus, Record<Lang, string>> = {
   served: { tr: "Servis edildi", en: "Served" },
 };
 
-export const categories: Category[] = ["soups", "rice", "burgers", "gozleme", "pasta", "drinks"];
+export const categories: Category[] = FALLBACK_CATEGORIES.map((cat) => cat.id);
