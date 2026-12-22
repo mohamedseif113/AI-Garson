@@ -4,6 +4,10 @@ import type { Localized, MenuCategory, MenuChoice, MenuData, MenuItem } from "./
 const CACHE_TTL_MS = 30_000;
 let cached: { data: MenuData; expiresAt: number } | null = null;
 
+export function clearMenuCache() {
+  cached = null;
+}
+
 type RawCategory = Record<string, unknown>;
 type RawItem = Record<string, unknown>;
 
@@ -71,6 +75,7 @@ function mapItem(row: RawItem): MenuItem | null {
           ? row.imagePosition
           : undefined,
     featured: Boolean(row.featured),
+    todaysSpecial: Boolean(row.todays_special ?? row.todaysSpecial),
     pairingId: typeof pairingRaw === "string" && pairingRaw.trim() ? pairingRaw.trim() : undefined,
     aliases: Array.isArray(row.aliases) ? row.aliases.filter((a): a is string => typeof a === "string") : [],
     sizes: toChoices(row.sizes),

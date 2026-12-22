@@ -31,6 +31,7 @@ export type MenuItem = {
   image: string;
   imagePosition?: string;
   featured?: boolean;
+  todaysSpecial?: boolean;
   pairingId?: string;
   aliases: string[];
   sizes?: MenuChoice[];

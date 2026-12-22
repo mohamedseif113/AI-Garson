@@ -23,6 +23,7 @@ export function menuKnowledge(data?: { categories: MenuCategory[]; items: MenuIt
         item.description.tr || item.description.en ? `what it is: ${item.description.tr} / ${item.description.en}` : "",
         extras ? `extraIds: [${extras}]` : "",
         pair ? `pairing_id: ${pair.id} (${pair.name.tr} / ${pair.name.en})` : "",
+        item.todaysSpecial ? "TODAY'S SPECIAL" : "",
         item.featured ? "house favorite" : "",
       ]
         .filter(Boolean)
