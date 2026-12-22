@@ -5,7 +5,6 @@ import { KitchenBoard } from "@/components/KitchenBoard";
 import { MenuSheet } from "@/components/MenuSheet";
 import { OrderSheet } from "@/components/OrderSheet";
 import { ProductDialog } from "@/components/ProductDialog";
-import { ProductRail } from "@/components/ProductRail";
 import { useVoice } from "@/hooks/useVoice";
 import { money } from "@/lib/format";
 import { copy } from "@/lib/i18n";
@@ -436,7 +435,6 @@ export function Kiosk({ initialTable }: { initialTable: number }) {
             {lines.length ? `${ui.order} · ${lines.reduce((sum, line) => sum + line.quantity, 0)} · ${money(total)}` : ui.emptyOrder}
           </button>
         </div>
-        <ProductRail items={spotlightPool} lang={lang} highlight={highlight.length ? highlight : [spotItem.id]} onOpen={setActiveId} />
         <div className="pointer-events-none absolute bottom-5 left-1/2 flex -translate-x-1/2 items-end gap-1">
           {Array.from({ length: 12 }).map((_, index) => (
             <span
