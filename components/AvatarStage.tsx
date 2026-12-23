@@ -7,10 +7,12 @@ import { useEffect, useState } from "react";
 export function AvatarStage({
   state,
   caption,
+  addedNote,
   shiftLeft = false,
 }: {
   state: VoiceState;
   caption: string;
+  addedNote?: string | null;
   shiftLeft?: boolean;
 }) {
   const [voiceLevel, setVoiceLevel] = useState(0);
@@ -50,8 +52,10 @@ export function AvatarStage({
     >
       {/* Holographic dome aura */}
       <div
-        className={`pointer-events-none absolute top-4 bottom-6 aspect-[3/4] max-w-full transition-all duration-500 ${
-          shiftLeft ? "left-[32%] -translate-x-1/2 md:left-[38%]" : "left-1/2 -translate-x-1/2"
+        className={`pointer-events-none absolute top-10 bottom-12 aspect-[3/4] max-w-full transition-all duration-500 ${
+          shiftLeft
+            ? "left-[36%] -translate-x-1/2 md:left-[42%] rtl:left-[64%] md:rtl:left-[58%]"
+            : "left-1/2 -translate-x-1/2"
         }`}
       >
         <div
@@ -71,13 +75,19 @@ export function AvatarStage({
         <div className="absolute bottom-[5%] left-1/2 h-8 w-[64%] -translate-x-1/2 rounded-[50%] bg-[radial-gradient(ellipse_at_center,rgba(212,175,122,0.24)_0%,rgba(255,255,255,0.06)_55%,transparent_80%)]" />
       </div>
 
-      {/* HeyHolo-style 3D Waiter Character */}
+      {/* HeyHolo-style 3D Waiter Character (Full Fit, object-fit: contain) */}
       <div
-        className={`absolute top-5 bottom-6 aspect-[3/4] max-w-full transition-all duration-500 ${
-          shiftLeft ? "left-[32%] -translate-x-1/2 md:left-[38%]" : "left-1/2 -translate-x-1/2"
+        className={`absolute inset-y-6 w-full max-w-[min(92vw,78vh)] transition-all duration-500 ${
+          shiftLeft
+            ? "left-[36%] -translate-x-1/2 md:left-[42%] rtl:left-[64%] md:rtl:left-[58%]"
+            : "left-1/2 -translate-x-1/2"
         }`}
       >
-        <svg viewBox="0 0 260 320" className="h-full w-full select-none drop-shadow-[0_14px_26px_rgba(0,0,0,0.65)]">
+        <svg
+          viewBox="0 0 260 320"
+          preserveAspectRatio="xMidYMid meet"
+          className="h-full w-full select-none drop-shadow-[0_14px_26px_rgba(0,0,0,0.65)]"
+        >
           <defs>
             <radialGradient id="skinGrad" cx="45%" cy="38%" r="60%">
               <stop offset="0%" stopColor="#ffd7ba" />
@@ -229,8 +239,16 @@ export function AvatarStage({
         </svg>
       </div>
 
-      <div className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-[#05070d] to-transparent" />
-      <p className="pointer-events-none absolute bottom-2 left-1/2 max-w-[90%] -translate-x-1/2 truncate rounded-full bg-black/40 px-3 py-1 text-center text-xs text-[#f3f6fb]/75 backdrop-blur-sm">
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 h-44 bg-gradient-to-t from-[#05070d] via-[#05070d]/70 to-transparent" />
+      {addedNote && (
+        <p
+          role="status"
+          className="pointer-events-none absolute bottom-44 left-1/2 z-20 max-w-[88%] -translate-x-1/2 truncate rounded-full border border-emerald-400/35 bg-black/70 px-3 py-1 text-center text-[11px] font-medium text-emerald-300 shadow backdrop-blur-sm"
+        >
+          {addedNote}
+        </p>
+      )}
+      <p className="pointer-events-none absolute bottom-36 left-1/2 z-20 max-w-[86%] -translate-x-1/2 truncate rounded-full bg-black/45 px-3 py-1 text-center text-xs text-[#f3f6fb]/80 backdrop-blur-sm">
         {caption}
       </p>
     </div>

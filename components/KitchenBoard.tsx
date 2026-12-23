@@ -3,16 +3,64 @@
 import { clock, money } from "@/lib/format";
 import { statusLabel } from "@/lib/i18n";
 import { readOrders, syncStatus } from "@/lib/orders";
+import { playKaChing, unlockSound } from "@/lib/sound";
 import type { Order, OrderStatus } from "@/lib/types";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 const FLOW: OrderStatus[] = ["pending", "preparing", "ready", "served"];
+const SOUND_KEY = "ai-garson.kitchen-sound.v1";
 
 export function KitchenBoard({ onClose, menuWarning }: { onClose?: () => void; menuWarning?: string | null }) {
   const [orders, setOrders] = useState<Order[]>([]);
   const [remote, setRemote] = useState<"local" | "connected" | "error">("local");
   const [filter, setFilter] = useState<OrderStatus | "active" | "history">("active");
+  const [soundEnabled, setSoundEnabled] = useState(false);
+  const soundEnabledRef = useRef(false);
+  const initializedRef = useRef(false);
+  const seenIdsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(SOUND_KEY) === "1";
+      soundEnabledRef.current = saved;
+      setSoundEnabled(saved);
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
+  const toggleSound = async () => {
+    const next = !soundEnabledRef.current;
+    if (next) await unlockSound();
+    soundEnabledRef.current = next;
+    setSoundEnabled(next);
+    try {
+      window.localStorage.setItem(SOUND_KEY, next ? "1" : "0");
+    } catch {
+      /* ignore */
+    }
+  };
+
+  const applyOrders = (nextList: Order[]) => {
+    const sorted = [...nextList].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    if (!initializedRef.current) {
+      for (const order of sorted) seenIdsRef.current.add(order.id);
+      initializedRef.current = true;
+    } else {
+      let hasNew = false;
+      for (const order of sorted) {
+        if (!seenIdsRef.current.has(order.id)) {
+          seenIdsRef.current.add(order.id);
+          hasNew = true;
+        }
+      }
+      if (hasNew && soundEnabledRef.current) {
+        void playKaChing(0.42);
+      }
+    }
+    setOrders(sorted);
+  };
 
   const refresh = async () => {
     const local = readOrders();
@@ -22,7 +70,7 @@ export function KitchenBoard({ onClose, menuWarning }: { onClose?: () => void; m
       if (data.configured && !data.error && data.orders) {
         const merged = new Map<string, Order>();
         for (const order of [...data.orders, ...local]) merged.set(order.id, merged.get(order.id) ?? order);
-        setOrders([...merged.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
+        applyOrders([...merged.values()]);
         setRemote("connected");
         return;
       }
@@ -30,15 +78,21 @@ export function KitchenBoard({ onClose, menuWarning }: { onClose?: () => void; m
     } catch {
       setRemote("local");
     }
-    setOrders(local.sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
+    applyOrders(local);
   };
 
   useEffect(() => {
-    const timer = window.setInterval(() => void refresh(), 3000);
-    window.addEventListener("storage", () => void refresh());
-    window.addEventListener("ai-garson-orders", () => void refresh());
+    const onRefresh = () => void refresh();
+    const timer = window.setInterval(onRefresh, 3000);
+    window.addEventListener("storage", onRefresh);
+    window.addEventListener("ai-garson-orders", onRefresh);
     void refresh();
-    return () => window.clearInterval(timer);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("storage", onRefresh);
+      window.removeEventListener("ai-garson-orders", onRefresh);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const visible = orders.filter((order) => {
@@ -64,15 +118,28 @@ export function KitchenBoard({ onClose, menuWarning }: { onClose?: () => void; m
             </p>
           )}
         </div>
-        {onClose ? (
-          <button type="button" onClick={onClose} className="rounded-full border border-[#d4af7a]/40 px-4 py-2 text-sm">
-            Garson
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void toggleSound()}
+            className={`min-h-11 rounded-full border px-4 py-2 text-xs font-semibold transition-colors ${
+              soundEnabled
+                ? "border-emerald-400/50 bg-emerald-500/15 text-emerald-200"
+                : "border-white/15 bg-white/[0.04] text-[#c7cfe0]"
+            }`}
+          >
+            {soundEnabled ? "الصوت مفعّل · Ses Açık ✓" : "تفعيل الصوت · Ses Kapalı"}
           </button>
-        ) : (
-          <Link href="/" className="rounded-full border border-[#d4af7a]/40 px-4 py-2 text-sm">
-            Garson
-          </Link>
-        )}
+          {onClose ? (
+            <button type="button" onClick={onClose} className="min-h-11 rounded-full border border-[#d4af7a]/40 px-4 py-2 text-sm">
+              Garson
+            </button>
+          ) : (
+            <Link href="/" className="min-h-11 rounded-full border border-[#d4af7a]/40 px-4 py-2 text-sm">
+              Garson
+            </Link>
+          )}
+        </div>
       </header>
       <div className="flex gap-2 overflow-x-auto px-5 py-4">
         {(["active", "pending", "preparing", "ready", "served", "history"] as const).map((item) => (

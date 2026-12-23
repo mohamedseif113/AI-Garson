@@ -10,8 +10,10 @@ import { money } from "@/lib/format";
 import { copy } from "@/lib/i18n";
 import { FALLBACK_CATEGORIES, FALLBACK_MENU, getItem, unitPrice } from "@/lib/menu";
 import { syncOrder } from "@/lib/orders";
+import { playKaChing, unlockSound } from "@/lib/sound";
 import type { CartLine, Category, ChatTurn, Lang, MenuCategory, MenuData, MenuItem, Order } from "@/lib/types";
 import type { WaiterAction } from "@/lib/waiter";
+import { AnimatePresence, motion } from "framer-motion";
 import { useEffect, useRef, useState } from "react";
 
 function lineSignature(itemId: string, sizeId: string | undefined, extraIds: string[], note: string) {
@@ -39,9 +41,12 @@ export function Kiosk({ initialTable }: { initialTable: number }) {
   const [sent, setSent] = useState<Order | null>(null);
   const [kitchenOpen, setKitchenOpen] = useState(false);
   const [orderError, setOrderError] = useState<string | null>(null);
+  const [addedNote, setAddedNote] = useState<string | null>(null);
+  const addedTimerRef = useRef<number | null>(null);
   const linesRef = useRef(lines);
   const menuItemsRef = useRef(menuItems);
   const categoriesRef = useRef(categories);
+  const langRef = useRef(lang);
   const bridgeRef = useRef<{
     apply: (actions: WaiterAction[]) => void;
     addItem: (itemId: string, quantity: number, sizeId?: string, extraIds?: string[], note?: string) => string;
@@ -58,8 +63,11 @@ export function Kiosk({ initialTable }: { initialTable: number }) {
     note: () => undefined,
   });
   const busyRef = useRef(false);
-  const [spot, setSpot] = useState(0);
   const ui = copy[lang];
+
+  useEffect(() => {
+    langRef.current = lang;
+  }, [lang]);
 
   useEffect(() => {
     linesRef.current = lines;
@@ -140,20 +148,39 @@ export function Kiosk({ initialTable }: { initialTable: number }) {
     onSaid: (text) => bridgeRef.current.note(text, "garson"),
   });
 
+  const phaseRef = useRef(voice.phase);
+  useEffect(() => {
+    phaseRef.current = voice.phase;
+  }, [voice.phase]);
+
+  const playOrderChime = () => {
+    let waited = 0;
+    const tryPlay = () => {
+      if (phaseRef.current !== "speaking") {
+        void playKaChing(0.36);
+        return;
+      }
+      if (waited >= 1800) {
+        void playKaChing(0.16);
+        return;
+      }
+      waited += 150;
+      window.setTimeout(tryPlay, 150);
+    };
+    tryPlay();
+  };
+
   useEffect(() => {
     if (!highlight.length) return;
-    const timer = window.setTimeout(() => setHighlight([]), 6000);
+    const timer = window.setTimeout(() => setHighlight([]), 7000);
     return () => window.clearTimeout(timer);
   }, [highlight]);
 
-  const featuredItems = menuItems.filter((item) => item.featured);
-  const spotlightPool = featuredItems.length ? featuredItems : menuItems;
-
-  useEffect(() => {
-    if (voice.phase === "listening" || voice.phase === "thinking" || voice.phase === "speaking") return;
-    const timer = window.setInterval(() => setSpot((current) => (current + 1) % spotlightPool.length), 9000);
-    return () => window.clearInterval(timer);
-  }, [voice.phase, spotlightPool.length]);
+  const showAddedLine = (text: string) => {
+    setAddedNote(text);
+    if (addedTimerRef.current) window.clearTimeout(addedTimerRef.current);
+    addedTimerRef.current = window.setTimeout(() => setAddedNote(null), 3500);
+  };
 
   const pushLine = (itemId: string, quantity: number, sizeId?: string, extraIds: string[] = [], note = "") => {
     const item = getItem(itemId, menuItemsRef.current);
@@ -181,6 +208,12 @@ export function Kiosk({ initialTable }: { initialTable: number }) {
         line.lineId === signature ? { ...line, quantity: Math.min(12, line.quantity + quantity) } : line,
       );
     });
+    const activeLang = langRef.current;
+    showAddedLine(
+      activeLang === "tr"
+        ? `${quantity} ${item.name.tr} eklendi`
+        : `${quantity} ${item.name.en} added`,
+    );
   };
 
   const apply = (actions: WaiterAction[]) => {
@@ -283,37 +316,22 @@ export function Kiosk({ initialTable }: { initialTable: number }) {
     setReview(false);
     setOrderOpen(false);
     setSent(savedOrder);
+    playOrderChime();
     return `Order ${savedOrder.id} confirmed for table ${savedOrder.table}. Total: ${savedOrder.total} TRY.`;
   };
 
-  const spotItem = spotlightPool[spot % spotlightPool.length];
   const total = lines.reduce((sum, line) => sum + line.unitPrice * line.quantity, 0);
-  const sideDishes =
-    lines.length > 0
-      ? lines.map((line) => {
-          const item = getItem(line.itemId, menuItems);
-          return {
-            key: line.lineId,
-            id: line.itemId,
-            name: line.name[lang],
-            image: line.image,
-            imagePosition: item?.imagePosition ?? "center",
-            meta: `${line.quantity}× ${money(line.unitPrice * line.quantity)}`,
-            sub: [line.sizeLabel?.[lang], ...line.extraLabels.map((e) => e[lang]), line.note].filter(Boolean).join(" · "),
-          };
-        })
-      : highlight
-          .map((id) => getItem(id, menuItems))
-          .filter((item): item is NonNullable<typeof item> => Boolean(item))
-          .map((item) => ({
-            key: item.id,
-            id: item.id,
-            name: item.name[lang],
-            image: item.image,
-            imagePosition: item.imagePosition ?? "center",
-            meta: money(item.price),
-            sub: item.portion,
-          }));
+  const sideDishes = highlight
+    .map((id) => getItem(id, menuItems))
+    .filter((item): item is NonNullable<typeof item> => Boolean(item))
+    .map((item) => ({
+      key: item.id,
+      id: item.id,
+      name: item.name[lang],
+      image: item.image,
+      imagePosition: item.imagePosition ?? "center",
+      price: money(item.price),
+    }));
   const lastWaiter = [...turns].reverse().find((t) => t.role === "garson")?.text;
   const caption =
     voice.phase === "listening"
@@ -327,6 +345,7 @@ export function Kiosk({ initialTable }: { initialTable: number }) {
   const confirm = async () => {
     if (!lines.length || busyRef.current) return;
     busyRef.current = true;
+    void unlockSound();
     const order: Order = {
       id: `A${Date.now().toString(36).toUpperCase()}`,
       table,
@@ -350,6 +369,7 @@ export function Kiosk({ initialTable }: { initialTable: number }) {
     setReview(false);
     setOrderOpen(false);
     setSent(savedOrder);
+    playOrderChime();
     const reply =
       lang === "tr"
         ? `Sipariş ${savedOrder.id} mutfağa iletildi. Masa ${table}. Afiyet olsun.`
@@ -359,122 +379,106 @@ export function Kiosk({ initialTable }: { initialTable: number }) {
   };
 
   return (
-    <main className="flex h-dvh flex-col overflow-hidden bg-[#05070d] text-[#f3f6fb]">
-      <section className="relative h-1/2 min-h-0 overflow-hidden">
-        <AvatarStage state={voice.phase} caption={caption} shiftLeft={sideDishes.length > 0} />
-        <div className="pointer-events-none absolute inset-x-24 top-3 z-10 text-center drop-shadow-[0_3px_18px_rgba(0,0,0,0.7)]">
-          <p className="text-[10px] tracking-[0.28em] text-[#d4af7a]">CAFE & BRUNCH</p>
-          <h1 className="font-display text-[clamp(22px,2.6vw,34px)] font-bold tracking-wide">{ui.brand}</h1>
-          <p className="text-xs text-white/80">{ui.place}</p>
-        </div>
-        <div className="absolute left-3 top-4 z-20 flex items-center gap-2">
-          <button type="button" onClick={() => setTablesOpen(true)} className="rounded-full border border-white/15 bg-black/35 px-3 py-2 text-sm backdrop-blur">
-            {ui.table} {table}
-          </button>
-        </div>
-        <div className="absolute right-3 top-4 z-20 flex rounded-full border border-white/15 bg-black/35 p-1 backdrop-blur">
-          {(["tr", "en"] as Lang[]).map((code) => (
-            <button
-              key={code}
-              type="button"
-              onClick={() => setLang(code)}
-              className={`min-h-10 rounded-full px-3 text-sm font-semibold ${lang === code ? "bg-[#d4af7a] text-[#1a1208]" : "text-[#f3f6fb]"}`}
-            >
-              {code.toUpperCase()}
-            </button>
-          ))}
-        </div>
-        {sideDishes.length > 0 && (
-          <div className="absolute right-3 top-16 bottom-12 z-20 flex w-[40%] max-w-[215px] flex-col gap-2 overflow-y-auto pr-0.5">
-            {sideDishes.map((dish) => (
-              <button
-                key={dish.key}
-                type="button"
-                onClick={() => setActiveId(dish.id)}
-                className="flex items-center gap-2 rounded-2xl border border-[#d4af7a]/45 bg-black/60 p-2 text-left shadow-lg backdrop-blur-md transition hover:border-[#d4af7a]"
-              >
-                {dish.image ? (
-                  <img
-                    src={dish.image}
-                    alt={dish.name}
-                    className="h-11 w-11 shrink-0 rounded-xl bg-[#2a2a2a] object-cover"
-                    style={{ objectPosition: dish.imagePosition }}
-                  />
-                ) : (
-                  <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#1d2230] text-xs font-bold text-[#d4af7a]">
-                    {dish.name.slice(0, 2).toUpperCase()}
-                  </span>
-                )}
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-xs font-semibold text-[#f8f1e5]">{dish.name}</span>
-                  <span className="block truncate text-[11px] font-bold text-[#d4af7a]">{dish.meta}</span>
-                  {dish.sub && <span className="block truncate text-[10px] text-[#c7cfe0]/80">{dish.sub}</span>}
-                </span>
-              </button>
-            ))}
-          </div>
-        )}
-      </section>
+    <main className="relative h-dvh w-full overflow-hidden bg-[#05070d] text-[#f3f6fb]">
+      <AvatarStage state={voice.phase} caption={caption} addedNote={addedNote} shiftLeft={sideDishes.length > 0} />
 
-      <section className="relative flex h-1/2 min-h-0 flex-col bg-[linear-gradient(160deg,#14161d_0%,#0a0c12_55%,#05070d_100%)]">
-        <div className="flex items-center justify-between gap-3 px-4 pt-3">
-          <div className="min-w-0">
-            <button type="button" onClick={() => setMenuOpen(true)} className="min-h-12 rounded-full border border-[#d4af7a]/40 px-5 font-semibold">
-              {ui.menu}
-            </button>
-            <p className="mt-1 truncate text-[11px] text-[#f3f6fb]/55">{ui.hours}</p>
-          </div>
+      <div className="pointer-events-none absolute inset-x-24 top-3 z-10 text-center drop-shadow-[0_3px_18px_rgba(0,0,0,0.7)]">
+        <p className="text-[10px] tracking-[0.28em] text-[#d4af7a]">CAFE & BRUNCH</p>
+        <h1 className="font-display text-[clamp(22px,2.6vw,34px)] font-bold tracking-wide">{ui.brand}</h1>
+        <p className="text-xs text-white/80">{ui.place}</p>
+      </div>
+      <div className="absolute start-3 top-4 z-20 flex items-center gap-2">
+        <button type="button" onClick={() => setTablesOpen(true)} className="rounded-full border border-white/15 bg-black/35 px-3 py-2 text-sm backdrop-blur">
+          {ui.table} {table}
+        </button>
+      </div>
+      <div className="absolute end-3 top-4 z-20 flex rounded-full border border-white/15 bg-black/35 p-1 backdrop-blur">
+        {(["tr", "en"] as Lang[]).map((code) => (
           <button
+            key={code}
             type="button"
-            onClick={() => {
-              setOrderOpen(true);
-              setReview(false);
-            }}
-            className="min-h-12 rounded-full border border-[#d4af7a]/40 bg-white/[0.04] px-4 font-semibold text-[#d4af7a]"
+            onClick={() => setLang(code)}
+            className={`min-h-10 rounded-full px-3 text-sm font-semibold ${lang === code ? "bg-[#d4af7a] text-[#1a1208]" : "text-[#f3f6fb]"}`}
           >
-            {lines.length ? `${ui.order} · ${lines.reduce((sum, line) => sum + line.quantity, 0)} · ${money(total)}` : ui.emptyOrder}
+            {code.toUpperCase()}
           </button>
-        </div>
-        <div className="pointer-events-none absolute bottom-5 left-1/2 flex -translate-x-1/2 items-end gap-1">
-          {Array.from({ length: 12 }).map((_, index) => (
-            <span
-              key={index}
-              className={`wave-bar ${voice.phase === "listening" || voice.phase === "speaking" ? "on" : ""}`}
-              style={{ animationDelay: `${index * 0.07}s` }}
-            />
-          ))}
-        </div>
+        ))}
+      </div>
+
+      <AnimatePresence>
         {sideDishes.length > 0 && (
-          <div className="absolute right-3 top-16 bottom-12 z-20 flex w-[40%] max-w-[215px] flex-col gap-2 overflow-y-auto pr-0.5">
-            {sideDishes.map((dish) => (
-              <button
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="absolute end-3 top-20 bottom-36 z-20 flex w-[92px] flex-col gap-2 overflow-y-auto overscroll-contain pe-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:w-[112px] md:w-[132px]"
+          >
+            {sideDishes.map((dish, idx) => (
+              <motion.button
                 key={dish.key}
                 type="button"
+                initial={{ opacity: 0, x: 14 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={{ opacity: 0, x: 14 }}
+                transition={{ duration: 0.22, delay: idx * 0.06 }}
                 onClick={() => setActiveId(dish.id)}
-                className="flex items-center gap-2 rounded-2xl border border-[#d4af7a]/45 bg-black/60 p-2 text-left shadow-lg backdrop-blur-md transition hover:border-[#d4af7a]"
+                className="flex shrink-0 flex-col items-center gap-1 rounded-2xl border border-[#d4af7a]/45 bg-black/65 p-1.5 text-center shadow-lg backdrop-blur-md transition hover:border-[#d4af7a]"
               >
                 {dish.image ? (
                   <img
                     src={dish.image}
                     alt={dish.name}
-                    className="h-11 w-11 shrink-0 rounded-xl bg-[#2a2a2a] object-cover"
+                    className="aspect-square w-full rounded-xl bg-[#1a1e29] object-cover"
                     style={{ objectPosition: dish.imagePosition }}
                   />
                 ) : (
-                  <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#1d2230] text-xs font-bold text-[#d4af7a]">
-                    {dish.name.slice(0, 2).toUpperCase()}
+                  <span className="flex aspect-square w-full items-center justify-center rounded-xl bg-[#171b26] text-[#d4af7a]/80">
+                    <svg viewBox="0 0 24 24" className="h-6 w-6" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M3 12h18" />
+                      <path d="M5 12a7 7 0 0 1 14 0" />
+                      <path d="M12 5V3" />
+                      <path d="M6 16h12" />
+                    </svg>
                   </span>
                 )}
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-xs font-semibold text-[#f8f1e5]">{dish.name}</span>
-                  <span className="block truncate text-[11px] font-bold text-[#d4af7a]">{dish.meta}</span>
-                  {dish.sub && <span className="block truncate text-[10px] text-[#c7cfe0]/80">{dish.sub}</span>}
+                <span className="line-clamp-2 w-full text-[11px] font-semibold leading-tight text-[#f8f1e5]">
+                  {dish.name}
                 </span>
-              </button>
+                <span className="text-[10px] font-bold text-[#d4af7a]">{dish.price}</span>
+              </motion.button>
             ))}
-          </div>
+          </motion.div>
         )}
-      </section>
+      </AnimatePresence>
+
+      <div className="pointer-events-none absolute inset-x-4 bottom-20 z-20 flex items-center justify-between gap-3">
+        <div className="pointer-events-auto min-w-0">
+          <button type="button" onClick={() => setMenuOpen(true)} className="min-h-12 rounded-full border border-[#d4af7a]/40 bg-black/45 px-5 font-semibold backdrop-blur">
+            {ui.menu}
+          </button>
+          <p className="mt-1 truncate text-[11px] text-[#f3f6fb]/55">{ui.hours}</p>
+        </div>
+        <button
+          type="button"
+          onClick={() => {
+            setOrderOpen(true);
+            setReview(false);
+          }}
+          className="pointer-events-auto min-h-12 rounded-full border border-[#d4af7a]/40 bg-black/45 px-4 font-semibold text-[#d4af7a] backdrop-blur"
+        >
+          {lines.length ? `${ui.order} · ${lines.reduce((sum, line) => sum + line.quantity, 0)} · ${money(total)}` : ui.emptyOrder}
+        </button>
+      </div>
+
+      <div className="pointer-events-none absolute bottom-5 left-1/2 z-20 flex -translate-x-1/2 items-end gap-1">
+        {Array.from({ length: 12 }).map((_, index) => (
+          <span
+            key={index}
+            className={`wave-bar ${voice.phase === "listening" || voice.phase === "speaking" ? "on" : ""}`}
+            style={{ animationDelay: `${index * 0.07}s` }}
+          />
+        ))}
+      </div>
 
       <button
         type="button"
@@ -537,7 +541,10 @@ export function Kiosk({ initialTable }: { initialTable: number }) {
         <button
           type="button"
           className="fixed inset-0 z-40 flex flex-col items-center justify-center gap-4 bg-[radial-gradient(1100px_700px_at_50%_30%,rgba(20,48,79,0.42),rgba(3,6,14,0.62))] px-6 text-center"
-          onClick={() => void voice.arm()}
+          onClick={() => {
+            void unlockSound();
+            void voice.arm();
+          }}
         >
           <span className="start-btn min-h-16 rounded-full bg-[#36454f] px-11 py-5 text-[22px] font-bold text-black">{ui.start}</span>
           <span className="max-w-xs text-sm text-[#c7cfe0]">{ui.startHint}</span>
