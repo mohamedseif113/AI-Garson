@@ -74,6 +74,7 @@ export type Order = {
   lang: Lang;
   paymentMethod?: PaymentMethod | null;
   paymentStatus?: PaymentStatus;
+  paymentChannel?: string | null;
   billRequestedAt?: string | null;
 };
 

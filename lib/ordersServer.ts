@@ -33,5 +33,6 @@ export type OrderRow = {
   status?: Order["status"];
   payment_method?: PaymentMethod | null;
   payment_status?: PaymentStatus;
+  payment_channel?: string | null;
   bill_requested_at?: string | null;
 };

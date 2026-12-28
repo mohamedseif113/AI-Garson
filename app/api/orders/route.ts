@@ -16,6 +16,7 @@ function fromRow(row: OrderRow): Order | null {
     status: row.status ?? row.payload.status,
     paymentMethod: row.payment_method ?? row.payload.paymentMethod ?? null,
     paymentStatus: row.payment_status ?? row.payload.paymentStatus ?? "unpaid",
+    paymentChannel: row.payment_channel ?? row.payload.paymentChannel ?? null,
     billRequestedAt: row.bill_requested_at ?? row.payload.billRequestedAt ?? null,
   };
 }
@@ -30,7 +31,7 @@ export async function GET(request: Request) {
   if (!sb) return NextResponse.json({ configured: false, orders: [] });
 
   let response = await fetch(
-    `${sb.url}/rest/v1/orders?select=payload,status,payment_method,payment_status,bill_requested_at&order=created_at.desc`,
+    `${sb.url}/rest/v1/orders?select=payload,status,payment_method,payment_status,payment_channel,bill_requested_at&order=created_at.desc`,
     { headers: sbHeaders(sb.key), cache: "no-store" },
   );
   if (!response.ok && response.status === 400) {

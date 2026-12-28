@@ -54,6 +54,12 @@ export const copy = {
     billCardDone: "Garsonumuz kart ile ödeme için size gelecek",
     billBack: "Geri",
     billError: "Hesap isteği gönderilemedi. Lütfen tekrar deneyin.",
+    billScanQr: "Telefonunuzla QR kodu okutarak ödeyin",
+    billWaiting: "Ödeme bekleniyor",
+    billPaidOk: "Ödemeniz alındı",
+    billPayFailed: "Ödeme tamamlanamadı.",
+    billExpired: "Ödeme süresi doldu.",
+    billRetry: "Tekrar dene",
   },
   en: {
     brand: "Konuma Gel",
@@ -107,6 +113,12 @@ export const copy = {
     billCardDone: "Our waiter will come to you for card payment",
     billBack: "Back",
     billError: "Could not send bill request. Please try again.",
+    billScanQr: "Scan to pay with your phone",
+    billWaiting: "Waiting for payment",
+    billPaidOk: "Your payment has been received",
+    billPayFailed: "Payment could not be completed.",
+    billExpired: "Payment session expired.",
+    billRetry: "Try again",
   },
 } as const;
 

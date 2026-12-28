@@ -316,7 +316,9 @@ export function KitchenBoard({ onClose, menuWarning }: { onClose?: () => void; m
               : order.paymentStatus === "card_pending"
                 ? "Hesap istendi - Kart"
                 : order.paymentStatus === "paid"
-                  ? "Ödendi ✓"
+                  ? order.paymentChannel === "iyzico"
+                    ? "Kart - Ödendi (iyzico)"
+                    : "Ödendi ✓"
                   : null;
           return (
             <article key={order.id} className="rounded-3xl border border-[#d4af7a]/25 bg-white/[0.03] p-4">
