@@ -1,6 +1,7 @@
 "use client";
 
 import { AvatarStage } from "@/components/AvatarStage";
+import { BillDialog } from "@/components/BillDialog";
 import { KitchenBoard } from "@/components/KitchenBoard";
 import { MenuSheet } from "@/components/MenuSheet";
 import { OrderSheet } from "@/components/OrderSheet";
@@ -33,6 +34,7 @@ export function Kiosk({ initialTable }: { initialTable: number }) {
   const [orderNote, setOrderNote] = useState("");
   const [highlight, setHighlight] = useState<string[]>([]);
   const [tablesOpen, setTablesOpen] = useState(false);
+  const [billOpen, setBillOpen] = useState(false);
   const [categories, setCategories] = useState<MenuCategory[]>(FALLBACK_CATEGORIES);
   const [menuItems, setMenuItems] = useState<MenuItem[]>(FALLBACK_MENU);
   const [menuWarning, setMenuWarning] = useState<string | null>(null);
@@ -451,11 +453,20 @@ export function Kiosk({ initialTable }: { initialTable: number }) {
         )}
       </AnimatePresence>
 
-      <div className="pointer-events-none absolute inset-x-4 bottom-20 z-20 flex items-center justify-between gap-3">
+      <div className="pointer-events-none absolute inset-x-4 bottom-20 z-20 flex items-center justify-between gap-2">
         <div className="pointer-events-auto min-w-0">
-          <button type="button" onClick={() => setMenuOpen(true)} className="min-h-12 rounded-full border border-[#d4af7a]/40 bg-black/45 px-5 font-semibold backdrop-blur">
-            {ui.menu}
-          </button>
+          <div className="flex items-center gap-2">
+            <button type="button" onClick={() => setMenuOpen(true)} className="min-h-12 rounded-full border border-[#d4af7a]/40 bg-black/45 px-4 font-semibold backdrop-blur sm:px-5">
+              {ui.menu}
+            </button>
+            <button
+              type="button"
+              onClick={() => setBillOpen(true)}
+              className="min-h-12 rounded-full border border-emerald-400/45 bg-black/50 px-4 text-sm font-semibold text-emerald-200 backdrop-blur"
+            >
+              {ui.requestBill}
+            </button>
+          </div>
           <p className="mt-1 truncate text-[11px] text-[#f3f6fb]/55">{ui.hours}</p>
         </div>
         <button
@@ -640,6 +651,7 @@ export function Kiosk({ initialTable }: { initialTable: number }) {
           setReview(false);
         }}
       />
+      <BillDialog open={billOpen} table={table} lang={lang} onClose={() => setBillOpen(false)} />
       {kitchenOpen && (
         <div className="fixed inset-0 z-50 bg-[#07090f]/95 backdrop-blur-md">
           <KitchenBoard onClose={() => setKitchenOpen(false)} menuWarning={menuWarning} />

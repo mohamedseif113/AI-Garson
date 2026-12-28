@@ -6,6 +6,10 @@ export type VoiceState = "idle" | "standby" | "listening" | "thinking" | "speaki
 
 export type OrderStatus = "pending" | "preparing" | "ready" | "served";
 
+export type PaymentMethod = "cash" | "card";
+
+export type PaymentStatus = "unpaid" | "cash_pending" | "card_pending" | "paid";
+
 export type Localized = { tr: string; en: string };
 
 export type MenuChoice = {
@@ -68,6 +72,9 @@ export type Order = {
   total: number;
   note: string;
   lang: Lang;
+  paymentMethod?: PaymentMethod | null;
+  paymentStatus?: PaymentStatus;
+  billRequestedAt?: string | null;
 };
 
 export type ChatTurn = {

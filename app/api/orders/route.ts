@@ -1,6 +1,7 @@
 import { rateLimit, requireKiosk, requireKitchen } from "@/lib/apiGuard";
 import { getItem, unitPrice } from "@/lib/menu";
 import { getMenuFromDb } from "@/lib/menuServer";
+import { getSupabaseAdmin, sbHeaders, type OrderRow } from "@/lib/ordersServer";
 import type { Order, OrderStatus } from "@/lib/types";
 import { NextResponse } from "next/server";
 
@@ -8,25 +9,15 @@ export const dynamic = "force-dynamic";
 
 const STATUSES: OrderStatus[] = ["pending", "preparing", "ready", "served"];
 
-function supabase() {
-  const url = process.env.SUPABASE_URL?.replace(/\/$/, "");
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!url || !key) return null;
-  return { url, key };
-}
-
-function headers(key: string, prefer?: string) {
-  return {
-    apikey: key,
-    Authorization: `Bearer ${key}`,
-    "Content-Type": "application/json",
-    ...(prefer ? { Prefer: prefer } : {}),
-  };
-}
-
-function fromRow(row: { payload?: Order; status?: OrderStatus }): Order | null {
+function fromRow(row: OrderRow): Order | null {
   if (!row.payload) return null;
-  return { ...row.payload, status: row.status ?? row.payload.status };
+  return {
+    ...row.payload,
+    status: row.status ?? row.payload.status,
+    paymentMethod: row.payment_method ?? row.payload.paymentMethod ?? null,
+    paymentStatus: row.payment_status ?? row.payload.paymentStatus ?? "unpaid",
+    billRequestedAt: row.bill_requested_at ?? row.payload.billRequestedAt ?? null,
+  };
 }
 
 export async function GET(request: Request) {
@@ -35,20 +26,26 @@ export async function GET(request: Request) {
   const auth = await requireKitchen(request);
   if (auth) return auth;
 
-  const sb = supabase();
+  const sb = getSupabaseAdmin();
   if (!sb) return NextResponse.json({ configured: false, orders: [] });
 
-  const response = await fetch(`${sb.url}/rest/v1/orders?select=payload,status&order=created_at.desc`, {
-    headers: headers(sb.key),
-    cache: "no-store",
-  });
+  let response = await fetch(
+    `${sb.url}/rest/v1/orders?select=payload,status,payment_method,payment_status,bill_requested_at&order=created_at.desc`,
+    { headers: sbHeaders(sb.key), cache: "no-store" },
+  );
+  if (!response.ok && response.status === 400) {
+    response = await fetch(`${sb.url}/rest/v1/orders?select=payload,status&order=created_at.desc`, {
+      headers: sbHeaders(sb.key),
+      cache: "no-store",
+    });
+  }
   if (!response.ok) {
     return NextResponse.json(
       { configured: true, orders: [], error: (await response.text()).slice(0, 400) },
       { status: 502 },
     );
   }
-  const rows = (await response.json()) as { payload?: Order; status?: OrderStatus }[];
+  const rows = (await response.json()) as OrderRow[];
   return NextResponse.json({ configured: true, orders: rows.map(fromRow).filter(Boolean) });
 }
 
@@ -60,7 +57,7 @@ export async function POST(request: Request) {
 
   const raw = (await request.json().catch(() => null)) as Order | null;
   if (!raw?.id || !Array.isArray(raw.lines) || raw.lines.length === 0) {
-    return NextResponse.json({ configured: Boolean(supabase()), saved: false, error: "invalid order" }, { status: 400 });
+    return NextResponse.json({ configured: Boolean(getSupabaseAdmin()), saved: false, error: "invalid order" }, { status: 400 });
   }
 
   const menuData = await getMenuFromDb();
@@ -69,7 +66,7 @@ export async function POST(request: Request) {
     const item = getItem(line.itemId, menuData.items);
     if (!item) {
       return NextResponse.json(
-        { configured: Boolean(supabase()), saved: false, error: `unknown item: ${line.itemId}` },
+        { configured: Boolean(getSupabaseAdmin()), saved: false, error: `unknown item: ${line.itemId}` },
         { status: 400 },
       );
     }
@@ -105,12 +102,12 @@ export async function POST(request: Request) {
     lang: raw.lang === "en" ? "en" : "tr",
   };
 
-  const sb = supabase();
+  const sb = getSupabaseAdmin();
   if (!sb) return NextResponse.json({ configured: false, saved: true, order });
 
   const response = await fetch(`${sb.url}/rest/v1/orders`, {
     method: "POST",
-    headers: headers(sb.key, "resolution=merge-duplicates,return=minimal"),
+    headers: sbHeaders(sb.key, "resolution=merge-duplicates,return=minimal"),
     body: JSON.stringify({
       id: order.id,
       table_number: order.table,
@@ -136,14 +133,14 @@ export async function PATCH(request: Request) {
   if (auth) return auth;
 
   const body = (await request.json()) as { id?: string; status?: OrderStatus };
-  const sb = supabase();
+  const sb = getSupabaseAdmin();
   if (!sb) return NextResponse.json({ configured: false, saved: false });
   if (!body.id || !body.status || !STATUSES.includes(body.status)) {
     return NextResponse.json({ configured: true, error: "invalid update" }, { status: 400 });
   }
 
   const current = await fetch(`${sb.url}/rest/v1/orders?id=eq.${encodeURIComponent(body.id)}&select=payload`, {
-    headers: headers(sb.key),
+    headers: sbHeaders(sb.key),
     cache: "no-store",
   });
   const rows = current.ok ? ((await current.json()) as { payload?: Order }[]) : [];
@@ -151,7 +148,7 @@ export async function PATCH(request: Request) {
 
   const response = await fetch(`${sb.url}/rest/v1/orders?id=eq.${encodeURIComponent(body.id)}`, {
     method: "PATCH",
-    headers: headers(sb.key, "return=minimal"),
+    headers: sbHeaders(sb.key, "return=minimal"),
     body: JSON.stringify({ status: body.status, ...(payload ? { payload } : {}) }),
   });
 
