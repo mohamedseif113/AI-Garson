@@ -605,6 +605,16 @@ export const FALLBACK_MENU: MenuItem[] = [
     pairingId: "ayran",
   },
   {
+    id: "tavuklu-pilav-ayran",
+    category: "yemekler",
+    name: { tr: "Tavuklu Pilav + Ayran", en: "Chicken Rice + Ayran" },
+    description: { tr: "Tavuklu pilav ve ayran kampanyası.", en: "Chicken rice pilaf with ayran combo." },
+    price: 150,
+    portion: "Menü",
+    image: "/menu/clean/pilav.jpg",
+    aliases: ["tavuklu pilav ayran", "ayranli kampanya", "tavuklu pilav kampanya", "chicken rice ayran"],
+  },
+  {
     id: "tost-cesitleri",
     category: "yemekler",
     name: { tr: "Tost Çeşitleri", en: "Toasted Sandwiches" },
